@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ratesForFollowers } from "./rate-suggestion.util";
+import { followerEngagement } from "./follower-engagement.util";
 import { CollectedPlatformData } from "./collectors/collector.interface";
 
 export type CollaborationScoreUserType = "Influencer" | "Brand" | "Photographer";
@@ -265,6 +266,8 @@ export class CollaborationScoreRulesService {
       const complete = stats?.avgLikes != null && stats?.avgComments != null;
       return complete ? 50 : 20;
     }
+    const byFollowers = followerEngagement(platform);
+    if (byFollowers) return byFollowers.score;
     if (!platform.recentPosts.length) return 0;
     const withViews = platform.recentPosts.filter((p) => (p.views || 0) > 0);
     if (!withViews.length) return 30; // has posts, but no view data to rate engagement
@@ -462,7 +465,7 @@ export class CollaborationScoreRulesService {
     else improvements.push("Complete your profile — photo, bio, location, and payout details.");
 
     if (scores.contentQualityScore >= 70) strengths.push("Content shows strong engagement.");
-    else improvements.push("Focus on content that drives more likes/comments relative to views.");
+    else improvements.push("Focus on content that earns more likes and comments.");
 
     if (scores.postingConsistencyScore < 40) {
       improvements.push("Post more consistently — long gaps between posts hurt this score.");

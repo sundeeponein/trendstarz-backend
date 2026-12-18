@@ -575,6 +575,7 @@ describe("CollaborationScoreService", () => {
         metaConfigured: expect.any(Boolean),
         scoreWeights,
         scoreThresholds: { trendstarzRecommendedMinScore: 80, campaignReadyMinScore: 70, partiallyReadyMinScore: 40 },
+        aiInUse: expect.any(Boolean),
       });
       expect(result).not.toHaveProperty("aiModel");
       expect(result).not.toHaveProperty("reanalysisFeeRupees");

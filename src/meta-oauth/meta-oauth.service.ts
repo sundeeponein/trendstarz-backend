@@ -218,7 +218,8 @@ export class MetaOAuthService {
   ): Promise<{
     username: string | null;
     followersCount: number;
-    posts: Array<{ likes: number; comments: number; createdAt: Date }>;
+    /** likes is undefined when the creator hides like counts. */
+    posts: Array<{ likes?: number; comments: number; createdAt: Date }>;
   } | null> {
     try {
       const [account, mediaResp] = await Promise.all([
@@ -232,7 +233,7 @@ export class MetaOAuthService {
         username: account.username,
         followersCount: account.followersCount ?? 0,
         posts: media.map((m) => ({
-          likes: Number(m.like_count || 0),
+          likes: m.like_count == null ? undefined : Number(m.like_count),
           comments: Number(m.comments_count || 0),
           createdAt: new Date(m.timestamp || Date.now()),
         })),

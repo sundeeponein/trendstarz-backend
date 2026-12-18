@@ -17,6 +17,7 @@ import { MetaConnectError, MetaConnectErrorCode, pickMetaAccount } from "../meta
 import { purgeMetaPlatformData } from "../meta-oauth/meta-data-purge";
 import { ProfileVerificationService } from "../profile-verification/profile-verification.service";
 import { CollaborationScoreRulesService } from "./collaboration-score-rules.service";
+import { followerEngagement } from "./follower-engagement.util";
 import { CollaborationScoreAiService } from "./collaboration-score-ai.service";
 import { CollaborationScoreSettingsService } from "./collaboration-score-settings.service";
 import { YoutubeCollectorService } from "./collectors/youtube-collector.service";
@@ -382,6 +383,7 @@ export class CollaborationScoreService {
           raw: p.raw,
           confidence: p.confidence,
           confidenceReason: p.confidenceReason,
+          engagementNote: followerEngagement(p)?.note ?? "",
           miniScore: this.rulesService.platformMiniScore(p, settings),
         })),
         profileCompletenessScore: scores.profileCompletenessScore,
@@ -977,6 +979,8 @@ export class CollaborationScoreService {
         campaignReadyMinScore: settings.thresholds?.campaignReadyMinScore,
         partiallyReadyMinScore: settings.thresholds?.partiallyReadyMinScore,
       },
+      // The public TrendScore page says "not AI" only while this is false.
+      aiInUse: settings.aiEnabled === true,
     };
   }
 

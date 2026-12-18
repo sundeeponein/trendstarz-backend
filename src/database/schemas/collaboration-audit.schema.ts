@@ -95,6 +95,9 @@ export const CollaborationAuditSchema = new Schema(
         // confidence than the data supports. See collector.interface.ts.
         confidence: { type: Number, default: 0 },
         confidenceReason: { type: String, default: "" },
+        // Connected Instagram/Facebook only: how engagement was measured. Holds a
+        // figure read from Meta, so meta-data-purge.ts clears it.
+        engagementNote: { type: String, default: "" },
         // This platform's own Content Quality + Posting Consistency in
         // isolation (renormalized to 0-100) — see
         // CollaborationScoreRulesService.platformMiniScore. Shown in

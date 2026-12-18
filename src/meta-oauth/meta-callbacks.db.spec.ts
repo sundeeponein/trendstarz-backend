@@ -88,7 +88,7 @@ describe("Meta connections on a real database", () => {
     await conn.collection("collaboration_audits").insertOne({
       userId: "u1",
       platformsCollected: [
-        { platform: "Instagram", method: "API", handle: "x", raw: { id: 1 } },
+        { platform: "Instagram", method: "API", handle: "x", raw: { id: 1 }, engagementNote: "3.75%" },
         { platform: "YouTube", method: "API", handle: "y", raw: { id: 2 } },
       ],
     });
@@ -103,7 +103,7 @@ describe("Meta connections on a real database", () => {
     expect(Object.keys(sync.platforms)).toEqual(["YouTube"]);
     const audit: any = await conn.collection("collaboration_audits").findOne({});
     expect(audit.platformsCollected).toEqual([
-      { platform: "Instagram", method: "API", handle: "", raw: null },
+      { platform: "Instagram", method: "API", handle: "", raw: null, engagementNote: "" },
       { platform: "YouTube", method: "API", handle: "y", raw: { id: 2 } },
     ]);
 

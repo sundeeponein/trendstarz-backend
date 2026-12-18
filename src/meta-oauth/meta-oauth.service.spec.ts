@@ -89,15 +89,21 @@ describe("MetaOAuthService", () => {
     mockedAxios.get
       .mockResolvedValueOnce({ data: { followers_count: 500, username: "creator_handle" } })
       .mockResolvedValueOnce({
-        data: { data: [{ like_count: 10, comments_count: 2, timestamp: "2026-01-01T00:00:00Z" }] },
+        data: {
+          data: [
+            { like_count: 10, comments_count: 2, timestamp: "2026-01-01T00:00:00Z" },
+            { comments_count: 4, timestamp: "2026-01-02T00:00:00Z" }, // likes hidden
+          ],
+        },
       });
 
     const stats = await service.getInstagramBusinessAccountStats("ig-1", "token");
 
     expect(stats?.username).toBe("creator_handle");
     expect(stats?.followersCount).toBe(500);
-    expect(stats?.posts).toHaveLength(1);
+    expect(stats?.posts).toHaveLength(2);
     expect(stats?.posts[0]).toMatchObject({ likes: 10, comments: 2 });
+    expect(stats?.posts[1].likes).toBeUndefined();
   });
 
   it("revokes on the person (me), opening the stored token", async () => {
