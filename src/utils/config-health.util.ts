@@ -1,3 +1,5 @@
+import { META_GRAPH_VERSION, whatsAppApiVersion } from "./meta-graph.util";
+import { socialTokenKeyReady } from "./social-token-crypto.util";
 import axios from "axios";
 import { promises as dns } from "dns";
 import { DEFAULT_SENDER } from "./brevo-email.service";
@@ -39,6 +41,10 @@ function reason(err: any): string {
     .slice(0, 300);
 }
 
+async function badTokenKey(): Promise<never> {
+  throw new Error("SOCIAL_TOKEN_ENCRYPTION_KEY must be 64 hex characters");
+}
+
 async function check(
   service: string,
   required: string[],
@@ -78,7 +84,7 @@ async function whatsAppTemplatesCheck(): Promise<ConfigCheck> {
   }
   try {
     const res: any = await withTimeout(
-      axios.get(`https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v21.0"}/${waba}/message_templates`, {
+      axios.get(`https://graph.facebook.com/${whatsAppApiVersion()}/${waba}/message_templates`, {
         params: { fields: "name,status", limit: 200 },
         headers: { Authorization: `Bearer ${process.env.WHATSAPP_CLOUD_API_TOKEN}` },
         timeout: TIMEOUT_MS,
@@ -173,7 +179,7 @@ export async function runConfigChecks(connection?: Connection | null): Promise<C
     check("Push notifications (VAPID)", ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"], undefined, true),
     check("WhatsApp Cloud API", ["WHATSAPP_CLOUD_API_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"], () =>
       axios.get(
-        `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v21.0"}/${process.env.WHATSAPP_PHONE_NUMBER_ID}`,
+        `https://graph.facebook.com/${whatsAppApiVersion()}/${process.env.WHATSAPP_PHONE_NUMBER_ID}`,
         {
           params: { fields: "display_phone_number" },
           headers: { Authorization: `Bearer ${process.env.WHATSAPP_CLOUD_API_TOKEN}` },
@@ -182,6 +188,30 @@ export async function runConfigChecks(connection?: Connection | null): Promise<C
       ),
     true),
     whatsAppTemplatesCheck(),
+    // Incoming WhatsApp events are refused unless their signature matches META_APP_SECRET.
+    check("WhatsApp incoming events", ["WHATSAPP_VERIFY_TOKEN", "META_APP_SECRET"], undefined, true),
+    // Switched on by its app id: the other values are shared with Facebook or WhatsApp.
+    process.env.INSTAGRAM_APP_ID
+      ? check(
+          "Instagram connect",
+          ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET", "META_OAUTH_REDIRECT_URI", "SOCIAL_TOKEN_ENCRYPTION_KEY"],
+          // Instagram has no call that tests the app id and secret without a person signing in.
+          socialTokenKeyReady() ? undefined : badTokenKey,
+        )
+      : check("Instagram connect", ["INSTAGRAM_APP_ID"], undefined, true),
+    process.env.META_APP_ID
+      ? check(
+          "Facebook Page connect",
+          ["META_APP_ID", "META_APP_SECRET", "META_OAUTH_REDIRECT_URI", "SOCIAL_TOKEN_ENCRYPTION_KEY"],
+          async () => {
+            if (!socialTokenKeyReady()) await badTokenKey();
+            await axios.get(`https://graph.facebook.com/${META_GRAPH_VERSION}/${process.env.META_APP_ID}`, {
+              params: { fields: "id", access_token: `${process.env.META_APP_ID}|${process.env.META_APP_SECRET}` },
+              timeout: TIMEOUT_MS,
+            });
+          },
+        )
+      : check("Facebook Page connect", ["META_APP_ID"], undefined, true),
     check("Frontend link (FRONTEND_URL)", ["FRONTEND_URL"]),
   ]);
 }

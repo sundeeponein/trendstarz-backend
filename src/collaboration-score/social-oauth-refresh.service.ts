@@ -2,14 +2,15 @@ import { Injectable, Logger } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Cron } from "@nestjs/schedule";
 import { Model } from "mongoose";
-import { MetaOAuthService } from "../meta-oauth/meta-oauth.service";
+import { MetaGraphError, MetaOAuthService } from "../meta-oauth/meta-oauth.service";
 import { SingleInstance } from "../utils/single-instance";
 
 /**
  * Meta long-lived tokens expire after ~60 days. Runs daily, refreshes
- * anything expiring within a week, and marks a connection revoked (rather
- * than repeatedly retrying a dead token on every future audit) if the
- * creator has revoked access on Meta's side or the refresh otherwise fails.
+ * anything expiring within a week. Only Meta saying the token is dead (code
+ * 190: expired, or access removed) or its expiry date passing marks a connection revoked; any other
+ * failure (Meta down, rate limit, network) keeps it and is retried the next
+ * day — the week's margin gives about seven tries.
  * No admin-settings gate — this is plumbing, not a user-facing toggle, same
  * distinction as CollaborationScoreNightlyService vs this file.
  */
@@ -33,7 +34,7 @@ export class SocialOAuthRefreshService {
     }
   }
 
-  async refreshExpiringConnections(): Promise<{ refreshed: number; revoked: number }> {
+  async refreshExpiringConnections(): Promise<{ refreshed: number; revoked: number; retryLater: number }> {
     const soon = new Date(Date.now() + SocialOAuthRefreshService.REFRESH_WINDOW_MS);
     const connections = await this.connectionModel
       .find({ revokedAt: null, longLivedTokenExpiresAt: { $lte: soon } })
@@ -42,9 +43,10 @@ export class SocialOAuthRefreshService {
 
     let refreshed = 0;
     let revoked = 0;
+    let retryLater = 0;
     for (const conn of connections as any[]) {
       try {
-        const result = await this.metaOAuthService.refreshLongLivedToken(conn.accessToken);
+        const result = await this.metaOAuthService.refreshLongLivedToken(conn.platform, conn.accessToken);
         await this.connectionModel.updateOne(
           { _id: conn._id },
           {
@@ -59,6 +61,17 @@ export class SocialOAuthRefreshService {
         );
         refreshed++;
       } catch (err: any) {
+        const dead =
+          (err instanceof MetaGraphError && err.graphCode === 190) ||
+          // Past its expiry date a token can no longer be refreshed: trying again is pointless.
+          new Date(conn.longLivedTokenExpiresAt).getTime() <= Date.now();
+        if (!dead) {
+          retryLater++;
+          this.logger.warn(
+            `Could not refresh Meta token for connection ${conn._id}, will retry tomorrow: ${err?.message || err}`,
+          );
+          continue;
+        }
         await this.connectionModel.updateOne({ _id: conn._id }, { $set: { revokedAt: new Date() } });
         revoked++;
         this.logger.warn(
@@ -67,8 +80,8 @@ export class SocialOAuthRefreshService {
       }
     }
     if (connections.length) {
-      this.logger.log(`Social OAuth token refresh: ${refreshed} refreshed, ${revoked} revoked.`);
+      this.logger.log(`Social OAuth token refresh: ${refreshed} refreshed, ${revoked} revoked, ${retryLater} to retry.`);
     }
-    return { refreshed, revoked };
+    return { refreshed, revoked, retryLater };
   }
 }

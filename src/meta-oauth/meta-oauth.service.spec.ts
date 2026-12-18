@@ -1,4 +1,5 @@
 import axios from "axios";
+import { sealSocialToken } from "../utils/social-token-crypto.util";
 import { MetaGraphError, MetaOAuthService } from "./meta-oauth.service";
 
 jest.mock("axios");
@@ -14,7 +15,10 @@ describe("MetaOAuthService", () => {
       ...ORIGINAL_ENV,
       META_APP_ID: "app-id",
       META_APP_SECRET: "app-secret",
+      INSTAGRAM_APP_ID: "ig-app",
+      INSTAGRAM_APP_SECRET: "ig-secret",
       META_OAUTH_REDIRECT_URI: "https://example.com/callback",
+      SOCIAL_TOKEN_ENCRYPTION_KEY: "ab".repeat(32),
     };
     service = new MetaOAuthService();
   });
@@ -25,29 +29,32 @@ describe("MetaOAuthService", () => {
 
   it("throws a clear error when Meta credentials are missing", () => {
     process.env.META_APP_ID = "";
-    expect(() => service.getAuthorizationUrl("state", ["scope1"])).toThrow(
+    expect(() => service.getAuthorizationUrl("facebook", "state", ["scope1"])).toThrow(
       "Missing META_APP_ID, META_APP_SECRET, or META_OAUTH_REDIRECT_URI",
     );
   });
 
   it("isConfigured() reflects whether all three env vars are set", () => {
-    expect(service.isConfigured()).toBe(true);
+    expect(service.isConfigured("facebook")).toBe(true);
     process.env.META_APP_SECRET = "";
-    expect(service.isConfigured()).toBe(false);
+    expect(service.isConfigured("facebook")).toBe(false);
+    process.env.META_APP_SECRET = "app-secret";
+    process.env.SOCIAL_TOKEN_ENCRYPTION_KEY = ""; // no key → tokens could not be stored safely
+    expect(service.isConfigured("facebook")).toBe(false);
   });
 
   it("builds a correctly-shaped authorization URL", () => {
-    const url = service.getAuthorizationUrl("signed-state", ["pages_show_list", "instagram_basic"]);
-    expect(url).toContain("https://www.facebook.com/v21.0/dialog/oauth?");
+    const url = service.getAuthorizationUrl("facebook", "signed-state", ["pages_show_list", "pages_read_engagement"]);
+    expect(url).toContain("https://www.facebook.com/v27.0/dialog/oauth?");
     expect(url).toContain("client_id=app-id");
     expect(url).toContain("state=signed-state");
-    expect(url).toContain("scope=pages_show_list%2Cinstagram_basic");
+    expect(url).toContain("scope=pages_show_list%2Cpages_read_engagement");
   });
 
   it("exchangeCodeForToken calls the Graph API with the right params", async () => {
     mockedAxios.get.mockResolvedValue({ data: { access_token: "short-token", expires_in: 3600 } });
 
-    const result = await service.exchangeCodeForToken("auth-code");
+    const result = await service.exchangeCodeForToken("facebook", "auth-code");
 
     expect(result).toEqual({ accessToken: "short-token", expiresInSeconds: 3600 });
     expect(mockedAxios.get).toHaveBeenCalledWith(
@@ -61,7 +68,7 @@ describe("MetaOAuthService", () => {
   it("exchangeForLongLivedToken uses the fb_exchange_token grant type", async () => {
     mockedAxios.get.mockResolvedValue({ data: { access_token: "long-token", expires_in: 5184000 } });
 
-    const result = await service.exchangeForLongLivedToken("short-token");
+    const result = await service.exchangeForLongLivedToken("facebook", "short-token");
 
     expect(result).toEqual({ accessToken: "long-token", expiresInSeconds: 5184000 });
     expect(mockedAxios.get).toHaveBeenCalledWith(
@@ -70,33 +77,6 @@ describe("MetaOAuthService", () => {
         params: expect.objectContaining({ grant_type: "fb_exchange_token", fb_exchange_token: "short-token" }),
       }),
     );
-  });
-
-  it("resolveFacebookPages maps the Graph API response, including the linked Instagram account", async () => {
-    mockedAxios.get.mockResolvedValue({
-      data: {
-        data: [
-          {
-            id: "page-1",
-            name: "Creator Page",
-            followers_count: 1000,
-            instagram_business_account: { id: "ig-1" },
-          },
-        ],
-      },
-    });
-
-    const pages = await service.resolveFacebookPages("token");
-
-    expect(pages).toEqual([
-      { id: "page-1", name: "Creator Page", followersCount: 1000, instagramBusinessAccountId: "ig-1" },
-    ]);
-  });
-
-  it("resolveFacebookPages returns an empty array (not a throw) when the Graph API call fails", async () => {
-    mockedAxios.get.mockRejectedValue(new Error("network error"));
-    const pages = await service.resolveFacebookPages("token");
-    expect(pages).toEqual([]);
   });
 
   it("getFacebookPageStats returns null (not a throw) when the Graph API call fails", async () => {
@@ -120,9 +100,76 @@ describe("MetaOAuthService", () => {
     expect(stats?.posts[0]).toMatchObject({ likes: 10, comments: 2 });
   });
 
-  it("revokePermissions never throws even if the Graph API call fails", async () => {
-    mockedAxios.delete.mockRejectedValue(new Error("network error"));
-    await expect(service.revokePermissions("page-1", "token")).resolves.toBeUndefined();
+  it("revokes on the person (me), opening the stored token", async () => {
+    mockedAxios.delete.mockResolvedValue({ data: true });
+    await expect(service.revokePermissions("facebook", sealSocialToken("tok"))).resolves.toBe(true);
+    expect(mockedAxios.delete).toHaveBeenCalledWith("https://graph.facebook.com/v27.0/me/permissions", {
+      params: { access_token: "tok" },
+    });
+  });
+
+  describe("Instagram login", () => {
+    const last = (m: any) => m.mock.calls[m.mock.calls.length - 1] as any[];
+
+    it("uses its own app id and is switched on separately from Facebook", () => {
+      const url = new URL(service.getAuthorizationUrl("instagram", "st", ["instagram_business_basic"]));
+      expect(url.origin + url.pathname).toBe("https://www.instagram.com/oauth/authorize");
+      expect(url.searchParams.get("client_id")).toBe("ig-app");
+      process.env.META_APP_ID = "";
+      expect(service.isConfigured("instagram")).toBe(true);
+      process.env.INSTAGRAM_APP_SECRET = "";
+      expect(service.isConfigured("instagram")).toBe(false);
+    });
+
+    it("exchanges the code (minus Instagram's #_) and reads the nested answer", async () => {
+      mockedAxios.post.mockResolvedValue({ data: { data: [{ access_token: "short", user_id: "178" }] } });
+      await expect(service.exchangeCodeForToken("instagram", "abc#_")).resolves.toEqual({
+        accessToken: "short",
+        expiresInSeconds: null,
+      });
+      const [url, body] = last(mockedAxios.post);
+      expect(url).toBe("https://api.instagram.com/oauth/access_token");
+      expect(Object.fromEntries(body)).toEqual({
+        client_id: "ig-app",
+        client_secret: "ig-secret",
+        redirect_uri: "https://example.com/callback",
+        code: "abc",
+        grant_type: "authorization_code",
+      });
+    });
+
+    it("gets and refreshes the 60-day token, opening the stored one", async () => {
+      mockedAxios.get.mockResolvedValue({ data: { access_token: "long", expires_in: 5183944 } });
+      await service.exchangeForLongLivedToken("instagram", "short");
+      expect(last(mockedAxios.get)).toEqual([
+        "https://graph.instagram.com/access_token",
+        { params: { grant_type: "ig_exchange_token", client_secret: "ig-secret", access_token: "short" } },
+      ]);
+      await service.refreshLongLivedToken("instagram", sealSocialToken("long"));
+      expect(last(mockedAxios.get)).toEqual([
+        "https://graph.instagram.com/refresh_access_token",
+        { params: { grant_type: "ig_refresh_token", access_token: "long" } },
+      ]);
+    });
+
+    it("reports that access was not removed: Instagram has no call for it", async () => {
+      await expect(service.revokePermissions("instagram", "tok")).resolves.toBe(false);
+      expect(mockedAxios.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  it("revokePermissions never throws: false when Meta fails, true when the token is already dead", async () => {
+    mockedAxios.delete.mockRejectedValueOnce(new Error("network error"));
+    await expect(service.revokePermissions("facebook", "tok")).resolves.toBe(false);
+    mockedAxios.delete.mockRejectedValueOnce({ response: { status: 400, data: { error: { code: 190 } } } });
+    await expect(service.revokePermissions("facebook", "tok")).resolves.toBe(true);
+  });
+
+  it("a failed token exchange carries Meta's code, and an empty answer is a failure", async () => {
+    mockedAxios.get.mockRejectedValueOnce({ response: { status: 400, data: { error: { code: 190 } } } });
+    await expect(service.refreshLongLivedToken("facebook", "tok")).rejects.toMatchObject({ graphCode: 190 });
+    mockedAxios.get.mockResolvedValueOnce({ data: {} });
+    await expect(service.refreshLongLivedToken("facebook", "tok")).rejects.toBeInstanceOf(MetaGraphError);
   });
 
   describe("Stage 3A-2 observation calls", () => {
@@ -139,12 +186,13 @@ describe("MetaOAuthService", () => {
 
     it("fetchInstagramAccount returns id, username and followers", async () => {
       mockedAxios.get.mockResolvedValueOnce({
-        data: { id: "178", username: "creator123", followers_count: 8450 },
+        data: { id: "55", user_id: "178", username: "creator123", followers_count: 8450 },
       });
       await expect(
-        service.fetchInstagramAccount("178", "tok"),
+        service.fetchInstagramAccount("tok"),
       ).resolves.toEqual({
         id: "178",
+        appScopedId: "55",
         username: "creator123",
         followersCount: 8450,
       });
@@ -182,7 +230,7 @@ describe("MetaOAuthService", () => {
     it.each([
       [
         "fetchInstagramAccount",
-        (s: MetaOAuthService) => s.fetchInstagramAccount("178", "EAAG-secret"),
+        (s: MetaOAuthService) => s.fetchInstagramAccount("EAAG-secret"),
       ],
       [
         "fetchFacebookPages",

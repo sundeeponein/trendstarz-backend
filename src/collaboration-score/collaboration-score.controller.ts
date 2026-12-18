@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   Header,
+  Logger,
   Param,
   Post,
   Put,
@@ -18,6 +19,7 @@ import type { Response } from "express";
 import { Throttle } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
+import { MetaConnectError } from "../meta-oauth/meta-account-picker";
 import { CollaborationScoreService } from "./collaboration-score.service";
 import { CollaborationScoreSettingsService } from "./collaboration-score-settings.service";
 
@@ -36,6 +38,8 @@ function assertSupportedPlatform(platform: string): "instagram" | "facebook" {
 // so this resolves to /api/audit/... — do not prefix with "api/" here too.
 @Controller("audit")
 export class CollaborationScoreController {
+  private readonly logger = new Logger(CollaborationScoreController.name);
+
   constructor(
     private readonly service: CollaborationScoreService,
     private readonly settingsService: CollaborationScoreSettingsService,
@@ -132,19 +136,17 @@ export class CollaborationScoreController {
    */
   @Get("connect/callback")
   async oauthCallback(@Query() query: any, @Res() res: Response) {
-    const { code, state, error, error_description } = query;
-    const frontendUrl = process.env.FRONTEND_URL || "https://trendstarz.in";
-    if (error) {
-      return res.redirect(`${frontendUrl}/?connectError=${encodeURIComponent(error_description || error)}`);
-    }
-    if (!code || !state) {
-      return res.redirect(`${frontendUrl}/?connectError=missing_code_or_state`);
-    }
+    const { code, state, error } = query;
+    if (error) return res.redirect(this.service.connectErrorUrl(state, "cancelled"));
+    if (!code || !state) return res.redirect(this.service.connectErrorUrl(state, "failed"));
     try {
       const redirectUrl = await this.service.handleOAuthCallback(code, state);
       return res.redirect(redirectUrl);
     } catch (err: any) {
-      return res.redirect(`${frontendUrl}/?connectError=${encodeURIComponent(err?.message || "connect_failed")}`);
+      this.logger.warn(`Meta connect failed: ${err?.message || err}`);
+      return res.redirect(
+        this.service.connectErrorUrl(state, err instanceof MetaConnectError ? err.code : "failed"),
+      );
     }
   }
 

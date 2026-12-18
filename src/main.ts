@@ -44,6 +44,8 @@ async function bootstrap() {
   );
   // Razorpay payment webhook (payment.captured / order.paid) — same reason.
   server.use("/api/razorpay/webhook", express.raw({ type: "application/json" }));
+  // WhatsApp events from Meta (X-Hub-Signature-256) — same reason.
+  server.use("/api/webhooks/whatsapp", express.raw({ type: "application/json" }));
   const app = await NestFactory.create(AppModule, new ExpressAdapter(server));
   logMemory("after NestFactory.create");
 

@@ -1,12 +1,13 @@
 import { Schema } from "mongoose";
+import { sealSocialToken } from "../../utils/social-token-crypto.util";
 
 export const SOCIAL_OAUTH_PLATFORMS = ["instagram", "facebook"] as const;
 
 // One doc per user+platform — stores the Meta Graph API OAuth connection
 // used by InstagramCollectorService/FacebookCollectorService to pull real
 // data instead of the self-reported fallback. accessToken is select:false
-// (basic protection, not encrypted — deliberate v1 scope, see
-// meta-oauth.service.ts).
+// and encrypted by the setter on every save and update; MetaOAuthService opens
+// it when calling Meta.
 export const SocialOAuthConnectionSchema = new Schema(
   {
     userId: { type: String, required: true, index: true }, // type locked 2026-10-17 to the stored shape (prod gap-check)
@@ -16,7 +17,9 @@ export const SocialOAuthConnectionSchema = new Schema(
       required: true,
     },
     platform: { type: String, enum: SOCIAL_OAUTH_PLATFORMS, required: true },
-    accessToken: { type: String, required: true, select: false },
+    accessToken: { type: String, required: true, select: false, set: sealSocialToken },
+    // App-scoped Meta user id — Meta names it in deauthorize/data-deletion calls.
+    metaUserId: { type: String, default: null },
     longLivedTokenExpiresAt: { type: Date, default: null },
     facebookPageId: { type: String, default: null },
     instagramBusinessAccountId: { type: String, default: null },
@@ -34,3 +37,5 @@ export const SocialOAuthConnectionSchema = new Schema(
 );
 
 SocialOAuthConnectionSchema.index({ userId: 1, platform: 1 }, { unique: true });
+SocialOAuthConnectionSchema.index({ metaUserId: 1 });
+SocialOAuthConnectionSchema.index({ instagramBusinessAccountId: 1 });

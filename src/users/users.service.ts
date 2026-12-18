@@ -860,14 +860,11 @@ export class UsersService implements OnModuleInit {
         .lean();
       for (const conn of connections as any[]) {
         if (conn.accessToken) {
-          const targetId = conn.platform === "instagram" ? conn.instagramBusinessAccountId : conn.facebookPageId;
-          if (targetId) {
-            // Best-effort — a revoke failure must never leave the connection
-            // doc (and its access token) stranded in the database.
-            await this.metaOAuthService.revokePermissions(targetId, conn.accessToken).catch((err) => {
-              console.error(`[CLEANUP][ERROR] Failed to revoke Meta permissions for ${userId}:`, err);
-            });
-          }
+          // Best-effort — a revoke failure must never leave the connection
+          // doc (and its access token) stranded in the database.
+          await this.metaOAuthService.revokePermissions(conn.platform, conn.accessToken).catch((err) => {
+            console.error(`[CLEANUP][ERROR] Failed to revoke Meta permissions for ${userId}:`, err?.message || err);
+          });
         }
       }
       // Hard-deleted, unlike Payment/Transaction above — not financial

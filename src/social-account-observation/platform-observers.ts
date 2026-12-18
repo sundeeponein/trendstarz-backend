@@ -333,7 +333,7 @@ export class MetaObserver {
     profileId: string,
     declaredHandle: unknown,
   ): Promise<ObservationOutcome> {
-    if (!this.metaOAuthService.isConfigured()) {
+    if (!this.metaOAuthService.isConfigured(platform)) {
       return fail("platform_not_configured");
     }
     const declared =
@@ -374,7 +374,6 @@ export class MetaObserver {
     const igId = text(connection.instagramBusinessAccountId);
     if (!igId) return fail("authorization_required");
     const account = await this.metaOAuthService.fetchInstagramAccount(
-      igId,
       String(connection.accessToken),
     );
     if (account.id !== igId || !account.username) {

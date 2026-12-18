@@ -13,6 +13,8 @@ import * as jwt from "jsonwebtoken";
 import { getJwtSecret } from "../auth/jwt-secret";
 import { RazorpayService } from "../payment/razorpay.service";
 import { MetaOAuthService } from "../meta-oauth/meta-oauth.service";
+import { MetaConnectError, MetaConnectErrorCode, pickMetaAccount } from "../meta-oauth/meta-account-picker";
+import { purgeMetaPlatformData } from "../meta-oauth/meta-data-purge";
 import { ProfileVerificationService } from "../profile-verification/profile-verification.service";
 import { CollaborationScoreRulesService } from "./collaboration-score-rules.service";
 import { CollaborationScoreAiService } from "./collaboration-score-ai.service";
@@ -951,7 +953,7 @@ export class CollaborationScoreService {
 
   /**
    * Public — see CollaborationScoreController.getPlatformFlags for why only
-   * these fields are exposed unauthenticated. `metaConfigured` lets every
+   * these fields are exposed unauthenticated. `connectAvailable` lets every
    * Connect button (Edit Profile, Score Center) show a "Coming Soon" state
    * instead of attempting an OAuth redirect that MetaOAuthService.getCredentials()
    * would only reject deep inside the connect/callback round-trip.
@@ -960,7 +962,12 @@ export class CollaborationScoreService {
     const settings = await this.settingsService.getSettings();
     return {
       platformsEnabled: settings.platformsEnabled,
-      metaConfigured: this.metaOAuthService.isConfigured(),
+      connectAvailable: {
+        instagram: this.metaOAuthService.isConfigured("instagram"),
+        facebook: this.metaOAuthService.isConfigured("facebook"),
+      },
+      // Pages opened before connectAvailable existed have one switch for both.
+      metaConfigured: this.metaOAuthService.isConfigured("instagram") && this.metaOAuthService.isConfigured("facebook"),
       // How the five components add up to the overall score — shown on the
       // public TrendScore page so its "% weight" labels match what's computed.
       scoreWeights: settings.scoreWeights,
@@ -1128,12 +1135,8 @@ export class CollaborationScoreService {
 
   private oauthScopesFor(platform: "instagram" | "facebook"): string[] {
     if (platform === "instagram") {
-      return [
-        "pages_show_list",
-        "instagram_basic",
-        "instagram_manage_insights",
-        "pages_read_engagement",
-      ];
+      // Username, followers, and likes/comments/dates of their posts: all the score reads.
+      return ["instagram_business_basic"];
     }
     return [
       "pages_show_list",
@@ -1142,11 +1145,9 @@ export class CollaborationScoreService {
     ];
   }
 
-  private dashboardPathForRole(role: any): string {
-    const normalized = String(role || "").toLowerCase();
-    if (normalized === "brand") return "/brand-dashboard";
-    if (normalized === "photographer") return "/photographer-dashboard";
-    return "/influencer-dashboard";
+  /** The score page, which shows whether connecting worked (the dashboards don't). Creators only. */
+  private connectReturnPath(role: any): string {
+    return String(role || "").toLowerCase() === "brand" ? "/brand-dashboard" : "/dashboard/trendstarz-score";
   }
 
   /**
@@ -1169,6 +1170,7 @@ export class CollaborationScoreService {
       { expiresIn: "10m" },
     );
     const authorizationUrl = this.metaOAuthService.getAuthorizationUrl(
+      platform,
       state,
       this.oauthScopesFor(platform),
     );
@@ -1176,8 +1178,8 @@ export class CollaborationScoreService {
   }
 
   /**
-   * Exchanges the OAuth code, resolves the linked Facebook Page (and, for
-   * Instagram, the Page's linked Instagram Business Account), and upserts
+   * Exchanges the OAuth code, checks it is the Instagram account (or Facebook
+   * Page) declared on the profile, and upserts
    * the SocialOAuthConnection. Returns a URL for the controller to redirect
    * the browser back to. The very first time a given platform is connected,
    * fires one free automatic rescore (SYSTEM_CONNECT) afterward so the newly
@@ -1195,7 +1197,8 @@ export class CollaborationScoreService {
       // A login token is not a connect request (and vice versa, see JwtAuthGuard).
       if ((decoded as any)?.purpose !== META_CONNECT_STATE_PURPOSE) throw new Error("wrong purpose");
     } catch {
-      throw new BadRequestException(
+      throw new MetaConnectError(
+        "expired",
         "Invalid or expired connect request. Please try again.",
       );
     }
@@ -1204,34 +1207,29 @@ export class CollaborationScoreService {
       .findOne({ userId: decoded.userId, platform: decoded.platform })
       .lean();
 
-    const shortLived = await this.metaOAuthService.exchangeCodeForToken(code);
+    const shortLived = await this.metaOAuthService.exchangeCodeForToken(decoded.platform, code);
     const longLived = await this.metaOAuthService.exchangeForLongLivedToken(
+      decoded.platform,
       shortLived.accessToken,
     );
-    const pages = await this.metaOAuthService.resolveFacebookPages(
+    // Only the account declared on the profile is accepted, and nothing is saved
+    // unless Meta returned it — never "connected" to the wrong or no account.
+    const profile: any = await this.modelForUserType(this.paymentUserType(decoded.role))
+      .findById(decoded.userId)
+      .lean();
+    const declaredHandles = (Array.isArray(profile?.socialMedia) ? profile.socialMedia : [])
+      .filter((e: any) => String(e?.platform || "").trim().toLowerCase() === decoded.platform)
+      .map((e: any) => e?.handle);
+    const account = await pickMetaAccount(
+      this.metaOAuthService,
+      decoded.platform,
       longLived.accessToken,
+      declaredHandles,
     );
-    const page = pages[0]; // first Page — matches the common single-Page creator setup
 
     const expiresAt = longLived.expiresInSeconds
       ? new Date(Date.now() + longLived.expiresInSeconds * 1000)
       : null;
-
-    // Display cache for the profile-edit/registration UI ("Username: ...",
-    // "Followers: Auto Imported") — never used for scoring itself.
-    let displayHandle: string | null = page?.name || null;
-    let displayFollowers: number | null = page?.followersCount ?? null;
-    if (decoded.platform === "instagram" && page?.instagramBusinessAccountId) {
-      const igStats =
-        await this.metaOAuthService.getInstagramBusinessAccountStats(
-          page.instagramBusinessAccountId,
-          longLived.accessToken,
-        );
-      if (igStats) {
-        displayHandle = igStats.username;
-        displayFollowers = igStats.followersCount;
-      }
-    }
 
     await this.connectionModel.findOneAndUpdate(
       { userId: decoded.userId, platform: decoded.platform },
@@ -1242,13 +1240,12 @@ export class CollaborationScoreService {
           platform: decoded.platform,
           accessToken: longLived.accessToken,
           longLivedTokenExpiresAt: expiresAt,
-          facebookPageId: page?.id || null,
-          instagramBusinessAccountId:
-            decoded.platform === "instagram"
-              ? page?.instagramBusinessAccountId || null
-              : null,
-          handle: displayHandle,
-          followersCount: displayFollowers,
+          metaUserId: account.metaUserId,
+          facebookPageId: account.facebookPageId,
+          instagramBusinessAccountId: account.instagramBusinessAccountId,
+          // Display cache for the profile-edit/registration UI — never used for scoring.
+          handle: account.handle,
+          followersCount: account.followersCount,
           scopes: this.oauthScopesFor(decoded.platform),
           connectedAt: new Date(),
           revokedAt: null,
@@ -1266,31 +1263,35 @@ export class CollaborationScoreService {
       }).catch(() => {});
     }
 
-    const dashboardPath = this.dashboardPathForRole(decoded.role);
-    return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${dashboardPath}?connected=${decoded.platform}`;
+    const returnPath = this.connectReturnPath(decoded.role);
+    return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${returnPath}?connected=${decoded.platform}`;
+  }
+
+  /** Where a failed or cancelled connect goes back to: the score page, which shows why. */
+  connectErrorUrl(state: unknown, code: MetaConnectErrorCode): string {
+    let path = "/";
+    try {
+      const decoded: any = jwt.verify(String(state || ""), getJwtSecret(), { ignoreExpiration: true });
+      if (decoded?.purpose === META_CONNECT_STATE_PURPOSE) path = this.connectReturnPath(decoded.role);
+    } catch {
+      // Not our state: the homepage.
+    }
+    return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${path}?connectError=${code}`;
   }
 
   async disconnectPlatform(
     userId: string,
     platform: "instagram" | "facebook",
-  ): Promise<{ success: boolean }> {
+  ): Promise<{ success: boolean; metaAccessRemoved?: boolean }> {
     const connection: any = await this.connectionModel
       .findOne({ userId: String(userId), platform })
       .select("+accessToken");
-    if (connection) {
-      const targetId =
-        platform === "instagram"
-          ? connection.instagramBusinessAccountId
-          : connection.facebookPageId;
-      if (targetId && connection.accessToken) {
-        await this.metaOAuthService.revokePermissions(
-          targetId,
-          connection.accessToken,
-        );
-      }
-      await this.connectionModel.deleteOne({ _id: connection._id });
-    }
-    return { success: true };
+    if (!connection) return { success: true };
+
+    const metaAccessRemoved = await this.metaOAuthService.revokePermissions(platform, connection.accessToken);
+    await purgeMetaPlatformData(this.connectionModel.db, String(userId), [platform]);
+    await this.connectionModel.deleteOne({ _id: connection._id });
+    return { success: true, metaAccessRemoved };
   }
 
   async getConnections(userId: string): Promise<{

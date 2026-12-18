@@ -651,8 +651,8 @@ describe("UsersService profile update guards", () => {
 
       await service.deletePermanently("507f1f77bcf86cd799439011");
 
-      expect(metaOAuthService.revokePermissions).toHaveBeenCalledWith("ig-1", "token-a");
-      expect(metaOAuthService.revokePermissions).toHaveBeenCalledWith("page-1", "token-b");
+      expect(metaOAuthService.revokePermissions).toHaveBeenCalledWith("instagram", "token-a");
+      expect(metaOAuthService.revokePermissions).toHaveBeenCalledWith("facebook", "token-b");
       expect(socialOAuthConnectionModel.deleteMany).toHaveBeenCalledWith({ userId: "507f1f77bcf86cd799439011" });
     });
 

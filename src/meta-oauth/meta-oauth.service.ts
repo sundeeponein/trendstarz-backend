@@ -1,8 +1,14 @@
 import { Injectable, Logger } from "@nestjs/common";
 import axios from "axios";
+import { META_GRAPH_VERSION } from "../utils/meta-graph.util";
+import { openSocialToken, socialTokenKeyReady } from "../utils/social-token-crypto.util";
 
-const GRAPH_API_BASE = "https://graph.facebook.com/v21.0";
-const OAUTH_DIALOG_BASE = "https://www.facebook.com/v21.0/dialog/oauth";
+const GRAPH_API_BASE = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
+const INSTAGRAM_API_BASE = `https://graph.instagram.com/${META_GRAPH_VERSION}`;
+const OAUTH_DIALOG_BASE = `https://www.facebook.com/${META_GRAPH_VERSION}/dialog/oauth`;
+
+/** Instagram connects with Instagram's own login (no Facebook Page); Facebook with Facebook Login. */
+export type MetaPlatform = "instagram" | "facebook";
 
 export interface MetaTokenResult {
   accessToken: string;
@@ -20,6 +26,16 @@ export class MetaGraphError extends Error {
     );
     this.name = "MetaGraphError";
   }
+}
+
+/** The Instagram professional account a token belongs to. */
+export interface InstagramAccountRef {
+  /** Professional account id; "" when Instagram returns none (a personal account). */
+  id: string;
+  /** The person's id for our app — the one Meta names in deauthorize/data-deletion calls. */
+  appScopedId: string;
+  username: string | null;
+  followersCount: number | null;
 }
 
 /** A Facebook Page as listed for observation — identity fields + follower count only. */
@@ -43,13 +59,6 @@ function toMetaGraphError(err: unknown): MetaGraphError {
   );
 }
 
-export interface MetaFacebookPage {
-  id: string;
-  name: string;
-  followersCount: number;
-  instagramBusinessAccountId: string | null;
-}
-
 /**
  * Shared Meta Graph API OAuth client — used by
  * InstagramCollectorService/FacebookCollectorService, and reusable later by
@@ -58,29 +67,40 @@ export interface MetaFacebookPage {
  * its own token exchange. Mirrors razorpay.service.ts's lazy-credential-
  * check convention — throws a clear error if env vars are missing rather
  * than failing deep inside a Graph API call.
+ *
+ * Every method taking an access token accepts the stored (encrypted) value as
+ * is and opens it here, so callers never handle a readable token.
  */
 @Injectable()
 export class MetaOAuthService {
   private readonly logger = new Logger(MetaOAuthService.name);
 
-  private getCredentials(): { appId: string; appSecret: string; redirectUri: string } {
-    const appId = process.env.META_APP_ID;
-    const appSecret = process.env.META_APP_SECRET;
+  private getCredentials(platform: MetaPlatform): { appId: string; appSecret: string; redirectUri: string } {
+    const prefix = platform === "instagram" ? "INSTAGRAM" : "META";
+    const appId = process.env[`${prefix}_APP_ID`];
+    const appSecret = process.env[`${prefix}_APP_SECRET`];
     const redirectUri = process.env.META_OAUTH_REDIRECT_URI;
     if (!appId || !appSecret || !redirectUri) {
       throw new Error(
-        "Missing META_APP_ID, META_APP_SECRET, or META_OAUTH_REDIRECT_URI in environment variables. Please check your .env file.",
+        `Missing ${prefix}_APP_ID, ${prefix}_APP_SECRET, or META_OAUTH_REDIRECT_URI in environment variables. Please check your .env file.`,
       );
     }
     return { appId, appSecret, redirectUri };
   }
 
-  isConfigured(): boolean {
-    return !!(process.env.META_APP_ID && process.env.META_APP_SECRET && process.env.META_OAUTH_REDIRECT_URI);
+  isConfigured(platform: MetaPlatform): boolean {
+    const prefix = platform === "instagram" ? "INSTAGRAM" : "META";
+    return !!(
+      process.env[`${prefix}_APP_ID`] &&
+      process.env[`${prefix}_APP_SECRET`] &&
+      process.env.META_OAUTH_REDIRECT_URI &&
+      // Tokens are never stored readable: no key, no connecting.
+      socialTokenKeyReady()
+    );
   }
 
-  getAuthorizationUrl(state: string, scopes: string[]): string {
-    const { appId, redirectUri } = this.getCredentials();
+  getAuthorizationUrl(platform: MetaPlatform, state: string, scopes: string[]): string {
+    const { appId, redirectUri } = this.getCredentials(platform);
     const params = new URLSearchParams({
       client_id: appId,
       redirect_uri: redirectUri,
@@ -88,56 +108,75 @@ export class MetaOAuthService {
       scope: scopes.join(","),
       response_type: "code",
     });
-    return `${OAUTH_DIALOG_BASE}?${params.toString()}`;
+    const base = platform === "instagram" ? "https://www.instagram.com/oauth/authorize" : OAUTH_DIALOG_BASE;
+    return `${base}?${params.toString()}`;
   }
 
-  async exchangeCodeForToken(code: string): Promise<MetaTokenResult> {
-    const { appId, appSecret, redirectUri } = this.getCredentials();
-    const resp = await axios.get(`${GRAPH_API_BASE}/oauth/access_token`, {
-      params: { client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code },
-    });
-    return {
-      accessToken: resp.data?.access_token,
-      expiresInSeconds: resp.data?.expires_in ?? null,
-    };
-  }
-
-  async exchangeForLongLivedToken(shortLivedToken: string): Promise<MetaTokenResult> {
-    const { appId, appSecret } = this.getCredentials();
-    const resp = await axios.get(`${GRAPH_API_BASE}/oauth/access_token`, {
-      params: {
-        grant_type: "fb_exchange_token",
-        client_id: appId,
-        client_secret: appSecret,
-        fb_exchange_token: shortLivedToken,
-      },
-    });
-    return {
-      accessToken: resp.data?.access_token,
-      expiresInSeconds: resp.data?.expires_in ?? null,
-    };
-  }
-
-  /** Long-lived Page/User tokens can be refreshed the same way as the initial long-lived exchange. */
-  async refreshLongLivedToken(currentToken: string): Promise<MetaTokenResult> {
-    return this.exchangeForLongLivedToken(currentToken);
-  }
-
-  async resolveFacebookPages(accessToken: string): Promise<MetaFacebookPage[]> {
+  /** Throws a MetaGraphError (codes only) so callers can tell a dead token from Meta being down. */
+  private async requestToken(call: () => Promise<{ data: any }>): Promise<MetaTokenResult> {
     try {
-      const resp = await axios.get(`${GRAPH_API_BASE}/me/accounts`, {
-        params: { access_token: accessToken, fields: "id,name,followers_count,instagram_business_account" },
+      const body = (await call()).data;
+      // Instagram documents its first token as {data: [{…}]}; the other calls answer flat.
+      const token = Array.isArray(body?.data) ? body.data[0] : body;
+      if (!token?.access_token) throw new Error("no token in the answer");
+      return { accessToken: String(token.access_token), expiresInSeconds: token.expires_in ?? null };
+    } catch (err) {
+      throw toMetaGraphError(err);
+    }
+  }
+
+  async exchangeCodeForToken(platform: MetaPlatform, code: string): Promise<MetaTokenResult> {
+    const { appId, appSecret, redirectUri } = this.getCredentials(platform);
+    const params = { client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code };
+    if (platform === "facebook") {
+      return this.requestToken(() => axios.get(`${GRAPH_API_BASE}/oauth/access_token`, { params }));
+    }
+    return this.requestToken(() =>
+      axios.post(
+        "https://api.instagram.com/oauth/access_token",
+        // Instagram appends "#_" to the code; it is not part of it.
+        new URLSearchParams({ ...params, code: code.replace(/#_$/, ""), grant_type: "authorization_code" }),
+      ),
+    );
+  }
+
+  async exchangeForLongLivedToken(platform: MetaPlatform, shortLivedToken: string): Promise<MetaTokenResult> {
+    const { appId, appSecret } = this.getCredentials(platform);
+    const token = openSocialToken(shortLivedToken);
+    if (platform === "instagram") {
+      const params = { grant_type: "ig_exchange_token", client_secret: appSecret, access_token: token };
+      return this.requestToken(() => axios.get("https://graph.instagram.com/access_token", { params }));
+    }
+    const params = {
+      grant_type: "fb_exchange_token",
+      client_id: appId,
+      client_secret: appSecret,
+      fb_exchange_token: token,
+    };
+    return this.requestToken(() => axios.get(`${GRAPH_API_BASE}/oauth/access_token`, { params }));
+  }
+
+  /** Another 60 days. Facebook repeats the long-lived exchange; Instagram has its own call. */
+  async refreshLongLivedToken(platform: MetaPlatform, currentToken: string): Promise<MetaTokenResult> {
+    if (platform === "facebook") return this.exchangeForLongLivedToken(platform, currentToken);
+    const params = { grant_type: "ig_refresh_token", access_token: openSocialToken(currentToken) };
+    return this.requestToken(() => axios.get("https://graph.instagram.com/refresh_access_token", { params }));
+  }
+
+  /**
+   * The person's Facebook id for our app ("app-scoped"). Saved with the connection:
+   * Meta names this id when it tells us someone removed the app or asked for
+   * their data to be deleted.
+   */
+  async fetchMetaUserId(accessToken: string): Promise<string> {
+    try {
+      const resp = await axios.get(`${GRAPH_API_BASE}/me`, {
+        params: { access_token: openSocialToken(accessToken), fields: "id" },
       });
-      const pages: any[] = resp.data?.data || [];
-      return pages.map((p) => ({
-        id: p.id,
-        name: p.name,
-        followersCount: Number(p.followers_count || 0),
-        instagramBusinessAccountId: p.instagram_business_account?.id || null,
-      }));
-    } catch (err: any) {
-      this.logger.warn(`Failed to resolve Facebook pages: ${err?.message || err}`);
-      return [];
+      if (!resp.data?.id) throw new Error("no id in the answer");
+      return String(resp.data.id);
+    } catch (err) {
+      throw toMetaGraphError(err);
     }
   }
 
@@ -148,11 +187,11 @@ export class MetaOAuthService {
     try {
       const [pageResp, postsResp] = await Promise.all([
         axios.get(`${GRAPH_API_BASE}/${pageId}`, {
-          params: { access_token: accessToken, fields: "followers_count" },
+          params: { access_token: openSocialToken(accessToken), fields: "followers_count" },
         }),
         axios.get(`${GRAPH_API_BASE}/${pageId}/posts`, {
           params: {
-            access_token: accessToken,
+            access_token: openSocialToken(accessToken),
             fields: "likes.summary(true),comments.summary(true),created_time",
             limit: 20,
           },
@@ -182,18 +221,16 @@ export class MetaOAuthService {
     posts: Array<{ likes: number; comments: number; createdAt: Date }>;
   } | null> {
     try {
-      const [accountResp, mediaResp] = await Promise.all([
-        axios.get(`${GRAPH_API_BASE}/${igAccountId}`, {
-          params: { access_token: accessToken, fields: "followers_count,username" },
-        }),
-        axios.get(`${GRAPH_API_BASE}/${igAccountId}/media`, {
-          params: { access_token: accessToken, fields: "like_count,comments_count,timestamp", limit: 20 },
+      const [account, mediaResp] = await Promise.all([
+        this.fetchInstagramAccount(accessToken),
+        axios.get(`${INSTAGRAM_API_BASE}/${igAccountId}/media`, {
+          params: { access_token: openSocialToken(accessToken), fields: "like_count,comments_count,timestamp", limit: 20 },
         }),
       ]);
       const media: any[] = mediaResp.data?.data || [];
       return {
-        username: accountResp.data?.username || null,
-        followersCount: Number(accountResp.data?.followers_count || 0),
+        username: account.username,
+        followersCount: account.followersCount ?? 0,
         posts: media.map((m) => ({
           likes: Number(m.like_count || 0),
           comments: Number(m.comments_count || 0),
@@ -201,36 +238,31 @@ export class MetaOAuthService {
         })),
       };
     } catch (err: any) {
-      this.logger.warn(`Failed to fetch Instagram business account stats for ${igAccountId}: ${err?.message || err}`);
+      this.logger.warn(`Failed to fetch Instagram account stats for ${igAccountId}: ${toMetaGraphError(err).message}`);
       return null;
     }
   }
 
   /**
-   * Stage 3A-2 (observation): the Instagram account's own identity + follower
-   * count. Unlike getInstagramBusinessAccountStats this THROWS a MetaGraphError
+   * The Instagram account this token belongs to (one token = one account).
+   * Unlike getInstagramBusinessAccountStats this THROWS a MetaGraphError
    * (codes only — never the token or Meta's message) so callers can tell an
    * expired authorization from an API failure.
    */
-  async fetchInstagramAccount(
-    igAccountId: string,
-    accessToken: string,
-  ): Promise<{
-    id: string;
-    username: string | null;
-    followersCount: number | null;
-  }> {
+  async fetchInstagramAccount(accessToken: string): Promise<InstagramAccountRef> {
     try {
-      const resp = await axios.get(`${GRAPH_API_BASE}/${igAccountId}`, {
+      const resp = await axios.get(`${INSTAGRAM_API_BASE}/me`, {
         params: {
-          access_token: accessToken,
-          fields: "id,username,followers_count",
+          access_token: openSocialToken(accessToken),
+          fields: "id,user_id,username,followers_count",
         },
       });
-      const followers = Number(resp.data?.followers_count);
+      const me = Array.isArray(resp.data?.data) ? resp.data.data[0] : resp.data;
+      const followers = Number(me?.followers_count ?? NaN);
       return {
-        id: String(resp.data?.id || ""),
-        username: resp.data?.username ? String(resp.data.username) : null,
+        id: String(me?.user_id || ""),
+        appScopedId: String(me?.id || ""),
+        username: me?.username ? String(me.username) : null,
         followersCount: Number.isFinite(followers) ? followers : null,
       };
     } catch (err) {
@@ -247,7 +279,7 @@ export class MetaOAuthService {
     try {
       const resp = await axios.get(`${GRAPH_API_BASE}/me/accounts`, {
         params: {
-          access_token: accessToken,
+          access_token: openSocialToken(accessToken),
           fields: "id,name,username,link,followers_count",
           limit: 100,
         },
@@ -268,14 +300,25 @@ export class MetaOAuthService {
     }
   }
 
-  /** Revokes the connection server-side too, best-effort — never blocks a local disconnect. */
-  async revokePermissions(metaUserOrPageId: string, accessToken: string): Promise<void> {
+  /**
+   * Removes our app from the person's account on Meta's side. Only Facebook
+   * offers this; Instagram login has no such call (the person removes us in
+   * Instagram's own settings), so it answers false. Never throws: a local
+   * disconnect must not be blocked. Returns whether our access is gone there.
+   */
+  async revokePermissions(platform: MetaPlatform, accessToken: string): Promise<boolean> {
+    if (platform === "instagram") return false;
     try {
-      await axios.delete(`${GRAPH_API_BASE}/${metaUserOrPageId}/permissions`, {
-        params: { access_token: accessToken },
+      await axios.delete(`${GRAPH_API_BASE}/me/permissions`, {
+        params: { access_token: openSocialToken(accessToken) },
       });
-    } catch (err: any) {
-      this.logger.warn(`Failed to revoke Meta permissions for ${metaUserOrPageId}: ${err?.message || err}`);
+      return true;
+    } catch (err) {
+      const e = toMetaGraphError(err);
+      // 190: the token no longer works, so there is no access left to remove.
+      if (e.graphCode === 190) return true;
+      this.logger.warn(`Failed to revoke Meta permissions: ${e.message}`);
+      return false;
     }
   }
 }

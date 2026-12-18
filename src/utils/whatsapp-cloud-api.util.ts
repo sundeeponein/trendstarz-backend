@@ -1,4 +1,5 @@
 import axios from "axios";
+import { whatsAppApiVersion } from "./meta-graph.util";
 
 export interface WhatsAppTemplateMessage {
   /** Destination number in any of the formats stored on our profiles (10-digit, 91-prefixed, or +91-prefixed). */
@@ -38,7 +39,7 @@ export async function sendWhatsAppTemplateMessage({
 }: WhatsAppTemplateMessage) {
   const token = process.env.WHATSAPP_CLOUD_API_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const apiVersion = process.env.WHATSAPP_API_VERSION || "v21.0";
+  const apiVersion = whatsAppApiVersion();
 
   if (!token || !phoneNumberId) {
     warnOnce(
