@@ -174,6 +174,14 @@ export class CollaborationScoreController {
     return this.service.getConnections(requesterId);
   }
 
+  /** GET /api/audit/free-connect-score — self-only; which platforms still give a free score on connecting. */
+  @UseGuards(JwtAuthGuard)
+  @Get("free-connect-score")
+  getFreeConnectScore(@Req() req: any) {
+    const requesterId = this.requesterId(req);
+    return this.service.getFreeConnectScore(requesterId);
+  }
+
   /** GET /api/audit/admin — paginated list + optional ?summary=true. */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Get("admin")

@@ -1,5 +1,16 @@
 import { CollaborationScoreService } from "./collaboration-score.service";
 
+/** A Mongoose-style query mock: .select/.sort/.lean chain to the value. */
+function q(value: any) {
+  const chain: any = {
+    select: jest.fn(() => chain),
+    sort: jest.fn(() => chain),
+    lean: jest.fn().mockResolvedValue(value),
+    then: (res: any, rej: any) => Promise.resolve(value).then(res, rej),
+  };
+  return chain;
+}
+
 describe("CollaborationScoreService", () => {
   let service: CollaborationScoreService;
   let auditModel: any;
@@ -41,6 +52,7 @@ describe("CollaborationScoreService", () => {
       create: jest.fn().mockResolvedValue(createdDoc),
       find: jest.fn(),
       countDocuments: jest.fn().mockResolvedValue(0),
+      exists: jest.fn().mockResolvedValue(null),
       aggregate: jest.fn(),
     };
     influencerModel = {
@@ -228,9 +240,7 @@ describe("CollaborationScoreService", () => {
   });
 
   it("increments version and marks the previous audit non-current instead of overwriting history", async () => {
-    auditModel.findOne.mockReturnValue({
-      lean: jest.fn().mockResolvedValue({ _id: "old-doc", version: 3, isCurrent: true }),
-    });
+    auditModel.findOne.mockReturnValue(q({ _id: "old-doc", version: 3, isCurrent: true }));
 
     await service.runAudit("user-1", "influencer", "USER");
 
@@ -247,9 +257,7 @@ describe("CollaborationScoreService", () => {
   });
 
   it("keeps the previous score current when saving the new one fails", async () => {
-    auditModel.findOne.mockReturnValue({
-      lean: jest.fn().mockResolvedValue({ _id: "old-doc", version: 3, isCurrent: true }),
-    });
+    auditModel.findOne.mockReturnValue(q({ _id: "old-doc", version: 3, isCurrent: true }));
     auditModel.create.mockRejectedValueOnce(new Error("db down"));
     await expect(service.runAudit("user-1", "influencer", "USER")).rejects.toThrow("db down");
     expect(auditModel.updateMany).not.toHaveBeenCalled();
@@ -306,30 +314,89 @@ describe("CollaborationScoreService", () => {
       await expect(service.runAudit("user-1", "influencer", "USER")).rejects.toMatchObject({ status: 402 });
     });
 
-    it("createReanalysisOrder rejects while the cooldown hasn't elapsed", async () => {
-      settingsService.getSettings.mockResolvedValue({
-        aiEnabled: false,
-        aiModel: "claude-sonnet-5",
-        anonymousPreviewEnabled: true,
-        freeAuditCount: 1,
-        platformsEnabled: { instagram: true, youtube: true, facebook: true, linkedin: true },
-        reanalysisCooldownDays: 30,
-        reanalysisFeeRupees: 99,
-        analytics: { trackAuditCost: true, trackAverageScore: true, trackPlatformUsage: true, trackAuditHistory: true },
-      });
-      auditModel.findOne.mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          lean: jest.fn().mockResolvedValue({ createdAt: new Date() }),
-        }),
-      });
+    const monthlySettings = (extra: any = {}) => ({
+      aiEnabled: false,
+      aiModel: "claude-sonnet-5",
+      anonymousPreviewEnabled: true,
+      freeAuditCount: 1,
+      platformsEnabled: { instagram: true, youtube: true, facebook: true, linkedin: true },
+      reanalysisCooldownDays: 30,
+      reanalysisFeeRupees: 99,
+      requireSyncBeforeReanalysis: true,
+      analytics: { trackAuditCost: true, trackAverageScore: true, trackPlatformUsage: true, trackAuditHistory: true },
+      ...extra,
+    });
+    const daysAgo = (d: number) => new Date(Date.now() - d * 24 * 60 * 60 * 1000);
 
-      await expect(service.createReanalysisOrder("user-1", "influencer")).rejects.toThrow(
-        "You can re-analyze again on",
+    it("gives a free re-check again 30 days after the last free self-check (after a change)", async () => {
+      settingsService.getSettings.mockResolvedValue(monthlySettings());
+      auditModel.countDocuments.mockResolvedValue(3);
+      // last free self-check 31 days ago; current audit has an old fingerprint
+      auditModel.findOne.mockImplementation((query: any) =>
+        q(query?.triggeredBy === "USER" ? { createdAt: daysAgo(31) } : { profileFingerprint: "old", userType: "Influencer", version: 3 }),
       );
+
+      await expect(service.runAudit("user-1", "influencer", "USER")).resolves.toBeDefined();
+      expect(auditModel.create.mock.calls[0][0].isPaid).toBe(false);
+      expect(auditModel.create.mock.calls[0][0].profileFingerprint).toMatch(/^[0-9a-f]{32}$/);
+    });
+
+    it("asks for payment within 30 days, naming the next free date and the fee", async () => {
+      settingsService.getSettings.mockResolvedValue(monthlySettings());
+      auditModel.countDocuments.mockResolvedValue(1);
+      auditModel.findOne.mockImplementation(() => q({ createdAt: daysAgo(5) }));
+
+      await expect(service.runAudit("user-1", "influencer", "USER")).rejects.toMatchObject({ status: 402 });
+      await service.runAudit("user-1", "influencer", "USER").catch((err: any) => {
+        expect(err.getResponse().message).toContain("next free check is on");
+        expect(err.getResponse().message).toContain("₹99");
+      });
+      expect(auditModel.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a free re-check when nothing changed since the last score", async () => {
+      settingsService.getSettings.mockResolvedValue(monthlySettings());
+      auditModel.countDocuments.mockResolvedValue(1);
+      const { profileFingerprint } = require("./profile-fingerprint.util");
+      const same = profileFingerprint({
+        profile: await influencerModel.findById().lean(),
+        completion: 80,
+        flags: [],
+        eligibility: { eligible: true, blockers: [] },
+      });
+      auditModel.findOne.mockImplementation((query: any) =>
+        q(query?.triggeredBy === "USER" ? { createdAt: daysAgo(40) } : { profileFingerprint: same, userType: "Influencer" }),
+      );
+
+      await expect(service.runAudit("user-1", "influencer", "USER")).rejects.toThrow("Nothing has changed since your last score");
+      expect(auditModel.create).not.toHaveBeenCalled();
+    });
+
+    it("createReanalysisOrder refuses to charge while the free check is due", async () => {
+      settingsService.getSettings.mockResolvedValue(monthlySettings());
+      auditModel.countDocuments.mockResolvedValue(1);
+      auditModel.findOne.mockImplementation((query: any) =>
+        q(query?.triggeredBy === "USER" ? { createdAt: daysAgo(31) } : { profileFingerprint: "", userType: "Influencer" }),
+      );
+
+      await expect(service.createReanalysisOrder("user-1", "influencer")).rejects.toThrow("Your free check is available");
       expect(razorpayService.createOrder).not.toHaveBeenCalled();
     });
 
+    it("createReanalysisOrder allows a paid early re-check after a profile change, any day", async () => {
+      settingsService.getSettings.mockResolvedValue(monthlySettings());
+      auditModel.countDocuments.mockResolvedValue(1);
+      auditModel.findOne.mockImplementation((query: any) =>
+        q(query?.triggeredBy === "USER" ? { createdAt: daysAgo(1) } : { profileFingerprint: "before-edit", userType: "Influencer" }),
+      );
+
+      await expect(service.createReanalysisOrder("507f1f77bcf86cd799439011", "influencer")).resolves.toBeDefined();
+      expect(razorpayService.createOrder).toHaveBeenCalledWith(9900, expect.any(Object));
+    });
+
     it("createReanalysisOrder keeps earlier unpaid orders (a late payment must still complete) and creates a fresh order at the configured fee", async () => {
+      auditModel.countDocuments.mockResolvedValue(1); // free check used; 0 days = no monthly free
+      auditModel.findOne.mockReturnValue(q({ profileFingerprint: "", userType: "Influencer" }));
       const result = await service.createReanalysisOrder("507f1f77bcf86cd799439011", "influencer");
 
       expect(paymentModel.deleteMany).not.toHaveBeenCalled();
@@ -601,7 +668,7 @@ describe("CollaborationScoreService", () => {
 
     let target: any;
     beforeEach(() => {
-      auditModel.findOne.mockReturnValue({ lean: jest.fn().mockResolvedValue(fullAudit) });
+      auditModel.findOne.mockReturnValue(q(fullAudit));
       target = { status: "accepted" }; // a live, public creator
       jest.spyOn(service as any, "profileForVisibility").mockImplementation(async () => target);
     });
@@ -621,8 +688,12 @@ describe("CollaborationScoreService", () => {
         ...fullAudit,
         canReanalyze: true,
         reanalysisAvailableAt: null,
+        reanalysisFree: true,
+        nextFreeCheckAt: null,
         reanalysisFeeRupees: 99,
-        hasChanges: false,
+        hasChanges: true, // saved before fingerprints: counts as changed
+        profileChanged: true,
+        platformChanges: false,
       });
     });
 
@@ -632,8 +703,12 @@ describe("CollaborationScoreService", () => {
         ...fullAudit,
         canReanalyze: true,
         reanalysisAvailableAt: null,
+        reanalysisFree: true,
+        nextFreeCheckAt: null,
         reanalysisFeeRupees: 99,
-        hasChanges: false,
+        hasChanges: true, // saved before fingerprints: counts as changed
+        profileChanged: true,
+        platformChanges: false,
       });
     });
 
@@ -948,8 +1023,43 @@ describe("CollaborationScoreService", () => {
         "507f1f77bcf86cd799439011",
         "influencer",
         "SYSTEM_CONNECT",
-        { isPaid: false },
+        { isPaid: false, connectPlatform: "instagram" },
       );
+      expect(auditModel.exists).toHaveBeenCalledWith({
+        userId: "507f1f77bcf86cd799439011",
+        triggeredBy: "SYSTEM_CONNECT",
+        connectPlatform: "instagram",
+      });
+    });
+
+    it("handleOAuthCallback gives no second free score when the platform was connected before (disconnect then connect)", async () => {
+      connectionModel.findOne.mockReturnValue({
+        select: jest.fn().mockResolvedValue(null),
+        lean: jest.fn().mockResolvedValue(null), // connection deleted by an earlier disconnect
+      });
+      auditModel.exists.mockResolvedValue({ _id: "audit-1" }); // free connect score already given
+      const runAuditSpy = jest.spyOn(service, "runAudit").mockResolvedValue({} as any);
+      const jwt = require("jsonwebtoken");
+      const { getJwtSecret } = require("../auth/jwt-secret");
+      const signedState = jwt.sign(
+        { userId: "507f1f77bcf86cd799439011", role: "influencer", platform: "instagram", purpose: "meta_connect_state" },
+        getJwtSecret(),
+        { expiresIn: "10m" },
+      );
+
+      const redirectUrl = await service.handleOAuthCallback("auth-code", signedState);
+
+      expect(runAuditSpy).not.toHaveBeenCalled();
+      expect(connectionModel.findOneAndUpdate).toHaveBeenCalled(); // still connected
+      expect(redirectUrl).toContain("?connected=instagram");
+    });
+
+    it("getFreeConnectScore says which platforms still give a free score", async () => {
+      auditModel.exists.mockImplementation(async (q: any) => (q.connectPlatform === "instagram" ? { _id: "a" } : null));
+      await expect(service.getFreeConnectScore("507f1f77bcf86cd799439011")).resolves.toEqual({
+        instagram: false,
+        facebook: true,
+      });
     });
 
     it("handleOAuthCallback does not rescore on a reconnect of an already-connected platform", async () => {
@@ -1206,9 +1316,18 @@ describe("CollaborationScoreService", () => {
         analytics: { trackAuditCost: true, trackAverageScore: true, trackPlatformUsage: true, trackAuditHistory: true },
       });
       syncStatusModel.findOne.mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }); // no changes recorded
+      auditModel.countDocuments.mockResolvedValue(1);
+      const { profileFingerprint } = require("./profile-fingerprint.util");
+      const same = profileFingerprint({
+        profile: await influencerModel.findById().lean(),
+        completion: 80,
+        flags: [],
+        eligibility: { eligible: true, blockers: [] },
+      });
+      auditModel.findOne.mockReturnValue(q({ profileFingerprint: same, userType: "Influencer" }));
 
       await expect(service.createReanalysisOrder("user-1", "influencer")).rejects.toThrow(
-        "Sync your profile first",
+        "Nothing has changed since your last score",
       );
       expect(razorpayService.createOrder).not.toHaveBeenCalled();
     });
@@ -1228,6 +1347,8 @@ describe("CollaborationScoreService", () => {
       syncStatusModel.findOne.mockReturnValue({
         lean: jest.fn().mockResolvedValue({ platforms: { YouTube: { hasChanges: true } } }),
       });
+      auditModel.countDocuments.mockResolvedValue(1);
+      auditModel.findOne.mockReturnValue(q({ profileFingerprint: "irrelevant", userType: "Influencer" }));
 
       await expect(
         service.createReanalysisOrder("507f1f77bcf86cd799439011", "influencer"),

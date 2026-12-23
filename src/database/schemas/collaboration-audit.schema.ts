@@ -167,6 +167,14 @@ export const CollaborationAuditSchema = new Schema(
     status: { type: String, enum: COLLABORATION_AUDIT_STATUSES, default: "completed", index: true },
     failureReason: { type: String, default: "" },
     triggeredBy: { type: String, enum: COLLABORATION_AUDIT_TRIGGERS, default: "USER" },
+    // SYSTEM_CONNECT only: which platform's first connection earned this free
+    // score. Kept after a disconnect, so each platform gives one free score per
+    // account (reconnecting never gives another). "" for every other run.
+    connectPlatform: { type: String, default: "" },
+    // Hash of the profile details this score read (profileFingerprint): a
+    // different hash today means the creator changed something, which
+    // unlocks Re-Analyze. Internal only, never sent to anyone.
+    profileFingerprint: { type: String, default: "" },
     // True only for a re-analysis that completed a paid Razorpay flow — see
     // CollaborationScoreService.verifyReanalysisPayment. Every other run
     // (first-ever free audit, nightly system re-audit, admin trigger)

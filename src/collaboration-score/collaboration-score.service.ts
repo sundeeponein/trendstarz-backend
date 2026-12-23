@@ -17,6 +17,7 @@ import { MetaConnectError, MetaConnectErrorCode, pickMetaAccount } from "../meta
 import { purgeMetaPlatformData } from "../meta-oauth/meta-data-purge";
 import { ProfileVerificationService } from "../profile-verification/profile-verification.service";
 import { CollaborationScoreRulesService } from "./collaboration-score-rules.service";
+import { profileFingerprint } from "./profile-fingerprint.util";
 import { followerEngagement } from "./follower-engagement.util";
 import { CollaborationScoreAiService } from "./collaboration-score-ai.service";
 import { CollaborationScoreSettingsService } from "./collaboration-score-settings.service";
@@ -225,52 +226,74 @@ export class CollaborationScoreService {
   }
 
   /**
-   * Hard floor for everyone — even a paid re-analysis only becomes available
-   * once this has elapsed; paying never bypasses it early. Admin/nightly
-   * triggers bypass this entirely.
+   * Whether the creator's next self-check is free. The first check is free
+   * (freeAuditCount), then one free re-check every reanalysisCooldownDays,
+   * counted from their last free self-check; 0 days = only the first is free.
+   * A paid re-check (any time, after a change) doesn't move the free date.
    */
-  private async assertCooldownElapsed(
+  private async freeCheckStatus(
     userId: string,
-    cooldownDays: number,
-  ): Promise<void> {
-    if (cooldownDays <= 0) return;
-    const previous: any = await this.auditModel
-      .findOne({ userId: String(userId), isCurrent: true })
+    settings: { freeAuditCount: number; reanalysisCooldownDays: number },
+  ): Promise<{ free: boolean; nextFreeAt: Date | null }> {
+    const priorCount = await this.auditModel.countDocuments({ userId: String(userId) });
+    if (priorCount < (settings.freeAuditCount ?? 0)) return { free: true, nextFreeAt: null };
+    const days = Number(settings.reanalysisCooldownDays) || 0;
+    if (days <= 0) return { free: false, nextFreeAt: null };
+    const lastFree: any = await this.auditModel
+      .findOne({ userId: String(userId), triggeredBy: "USER", isPaid: { $ne: true } })
+      .sort({ createdAt: -1 })
       .select("createdAt")
       .lean();
-    if (!previous?.createdAt) return;
-    const availableAt = new Date(
-      new Date(previous.createdAt).getTime() +
-        cooldownDays * 24 * 60 * 60 * 1000,
-    );
-    if (Date.now() < availableAt.getTime()) {
-      throw new BadRequestException(
-        `You can re-analyze again on ${formatIstDate(availableAt)} (${cooldownDays}-day limit between analyses).`,
-      );
-    }
+    if (!lastFree?.createdAt) return { free: true, nextFreeAt: null };
+    const nextFreeAt = new Date(new Date(lastFree.createdAt).getTime() + days * 24 * 60 * 60 * 1000);
+    return Date.now() >= nextFreeAt.getTime() ? { free: true, nextFreeAt: null } : { free: false, nextFreeAt };
   }
 
   /**
-   * The first `freeAuditCount` audits (default 1) are free; every one after
-   * that requires a captured payment (see createReanalysisOrder/
-   * verifyReanalysisPayment) — applies uniformly to existing and new
-   * accounts alike, no grandfathering.
+   * Has the creator changed anything the score reads since `audit`: their
+   * profile (see profileFingerprint) or, after a Sync, their connected
+   * accounts? An audit saved before fingerprints existed counts as changed, so
+   * nobody is locked out by the upgrade.
    */
-  private async assertFreeAuditAvailable(
+  private async changesSince(
+    audit: any,
     userId: string,
-    freeAuditCount: number,
-  ): Promise<void> {
-    if (freeAuditCount <= 0) return;
-    const priorAuditCount = await this.auditModel.countDocuments({
-      userId: String(userId),
-    });
-    if (priorAuditCount >= freeAuditCount) {
-      throw new HttpException(
-        {
-          code: "PAYMENT_REQUIRED",
-          message: "Your free audit has already been used. Pay to re-analyze.",
-        },
-        402,
+    role: any,
+  ): Promise<{ profileChanged: boolean; platformChanges: boolean }> {
+    const syncStatus = await this.getSyncStatus(userId);
+    let profileChanged = true;
+    if (audit?.profileFingerprint) {
+      try {
+        profileChanged = (await this.currentProfileFingerprint(userId, role || audit.userType)) !== audit.profileFingerprint;
+      } catch {
+        profileChanged = false;
+      }
+    }
+    return { profileChanged, platformChanges: syncStatus.hasChanges };
+  }
+
+  private async currentProfileFingerprint(userId: string, role: any): Promise<string> {
+    const snapshot = await this.profileVerificationService.getCompletionSnapshot(userId, role);
+    if (snapshot.userType === "User") throw new NotFoundException("No profile");
+    const profile = await this.modelForUserType(snapshot.userType as CollaborationScoreUserType)
+      .findById(userId)
+      .lean();
+    if (!profile) throw new NotFoundException("Profile not found");
+    const eligibility = this.profileVerificationService.buildEligibility(
+      profile,
+      snapshot.flags,
+      snapshot.userType as CollaborationScoreUserType,
+    );
+    return profileFingerprint({ profile, completion: snapshot.completion, flags: snapshot.flags, eligibility });
+  }
+
+  /** Re-Analyze needs a change first (admin switch "requireSyncBeforeReanalysis"). */
+  private async assertChangedSince(audit: any, userId: string, role: any, settings: any): Promise<void> {
+    if (!settings.requireSyncBeforeReanalysis) return;
+    const { profileChanged, platformChanges } = await this.changesSince(audit, userId, role);
+    if (!profileChanged && !platformChanges) {
+      throw new BadRequestException(
+        "Nothing has changed since your last score. Make one of the suggested improvements, or sync your accounts, then try again.",
       );
     }
   }
@@ -286,19 +309,36 @@ export class CollaborationScoreService {
     userId: string,
     role: any,
     trigger: AuditTrigger = "USER",
-    opts: { skipFreeGate?: boolean; skipCooldown?: boolean; isPaid?: boolean } = {},
+    opts: {
+      skipFreeGate?: boolean;
+      isPaid?: boolean;
+      /** SYSTEM_CONNECT only: the platform whose first connection earned this free score. */
+      connectPlatform?: "instagram" | "facebook";
+    } = {},
   ) {
     const startedAt = Date.now();
     const settings = await this.settingsService.getSettings();
 
-    if (trigger === "USER") {
-      // A paid re-analysis already passed the cooldown when it was ordered.
-      if (!opts.skipCooldown) {
-        await this.assertCooldownElapsed(userId, settings.reanalysisCooldownDays);
+    // Self-checks: free when due (first check, then monthly), and a re-check
+    // only after a change. A paid re-check passed both when it was ordered.
+    if (trigger === "USER" && !opts.skipFreeGate) {
+      const free = await this.freeCheckStatus(userId, settings);
+      if (!free.free) {
+        throw new HttpException(
+          {
+            code: "PAYMENT_REQUIRED",
+            message: free.nextFreeAt
+              ? `Your free check is used. Your next free check is on ${formatIstDate(free.nextFreeAt)}, or re-check now for ₹${settings.reanalysisFeeRupees}.`
+              : `Your free check is used. Re-check for ₹${settings.reanalysisFeeRupees}.`,
+          },
+          402,
+        );
       }
-      if (!opts.skipFreeGate) {
-        await this.assertFreeAuditAvailable(userId, settings.freeAuditCount);
-      }
+      const previous: any = await this.auditModel
+        .findOne({ userId: String(userId), isCurrent: true })
+        .select("profileFingerprint userType")
+        .lean();
+      if (previous) await this.assertChangedSince(previous, userId, role, settings);
     }
 
     const snapshot =
@@ -398,6 +438,8 @@ export class CollaborationScoreService {
         trendstarzRecommendedMinScore: scores.trendstarzRecommendedMinScore,
         scoreWeights: { ...settings.scoreWeights },
         pricingSuggestion: scores.pricingSuggestion,
+        connectPlatform: trigger === "SYSTEM_CONNECT" ? opts.connectPlatform || "" : "",
+        profileFingerprint: profileFingerprint({ profile, completion, flags, eligibility }),
         categoryMatch: scores.categoryMatch,
         aiAnalysis: aiResult,
         aiUsed,
@@ -652,25 +694,24 @@ export class CollaborationScoreService {
 
     if (isSelf || isAdmin) {
       const settings = await this.settingsService.getSettings();
-      const availableAt = new Date(
-        new Date(audit.createdAt).getTime() +
-          settings.reanalysisCooldownDays * 24 * 60 * 60 * 1000,
-      );
-      const cooldownElapsed =
-        settings.reanalysisCooldownDays <= 0 ||
-        Date.now() >= availableAt.getTime();
-      const syncStatus = await this.getSyncStatus(targetUserId);
-      // Both gates must pass: the cooldown window, and (when required) an
-      // actual detected change since the last audit — see syncLatestProfile.
-      const canReanalyze =
-        cooldownElapsed &&
-        (!settings.requireSyncBeforeReanalysis || syncStatus.hasChanges);
+      const role = isSelf ? requester?.role : audit.userType;
+      const [free, changes] = await Promise.all([
+        this.freeCheckStatus(targetUserId, settings),
+        this.changesSince(audit, targetUserId, role),
+      ]);
+      const hasChanges = changes.profileChanged || changes.platformChanges;
+      const { profileFingerprint: _fingerprint, ...rest } = audit;
       return {
-        ...audit,
-        canReanalyze,
-        reanalysisAvailableAt: cooldownElapsed ? null : availableAt,
+        ...rest,
+        // Free monthly or paid early: either way only after a change (when required).
+        canReanalyze: !settings.requireSyncBeforeReanalysis || hasChanges,
+        reanalysisAvailableAt: null,
+        reanalysisFree: free.free,
+        nextFreeCheckAt: free.nextFreeAt,
         reanalysisFeeRupees: settings.reanalysisFeeRupees,
-        hasChanges: syncStatus.hasChanges,
+        hasChanges,
+        profileChanged: changes.profileChanged,
+        platformChanges: changes.platformChanges,
       };
     }
     // Others see a score only where they could open the profile itself
@@ -701,22 +742,21 @@ export class CollaborationScoreService {
   }
 
   /**
-   * Rejects early if the cooldown hasn't elapsed yet — no point charging for
-   * something that isn't available. Dedupes any stale pending order first
+   * Paid early re-check: only when the free check isn't due (no paying for
+   * something free) and, when required, after a change. Dedupes any stale pending order first
    * (invite_unlock doesn't do this; closing that gap here).
    */
   async createReanalysisOrder(userId: string, role: any) {
     const settings = await this.settingsService.getSettings();
-    await this.assertCooldownElapsed(userId, settings.reanalysisCooldownDays);
-
-    if (settings.requireSyncBeforeReanalysis) {
-      const syncStatus = await this.getSyncStatus(userId);
-      if (!syncStatus.hasChanges) {
-        throw new BadRequestException(
-          "Sync your profile first — no changes detected since your last audit.",
-        );
-      }
+    const current: any = await this.auditModel
+      .findOne({ userId: String(userId), isCurrent: true })
+      .select("profileFingerprint userType")
+      .lean();
+    if (!current) throw new BadRequestException("Get your free TrendScore first.");
+    if ((await this.freeCheckStatus(userId, settings)).free) {
+      throw new BadRequestException("Your free check is available, so there's nothing to pay. Use Re-Analyze for free.");
     }
+    await this.assertChangedSince(current, userId, role, settings);
 
     // Earlier unpaid orders are kept so one paid late still delivers the audit
     // (deleting them left captured money with nothing to complete).
@@ -871,7 +911,6 @@ export class CollaborationScoreService {
     try {
       const audit: any = await this.runAudit(userId, role as any, "USER", {
         skipFreeGate: true,
-        skipCooldown: true,
         isPaid: true,
       });
       await this.paymentModel.updateOne(
@@ -1185,10 +1224,11 @@ export class CollaborationScoreService {
    * Exchanges the OAuth code, checks it is the Instagram account (or Facebook
    * Page) declared on the profile, and upserts
    * the SocialOAuthConnection. Returns a URL for the controller to redirect
-   * the browser back to. The very first time a given platform is connected,
-   * fires one free automatic rescore (SYSTEM_CONNECT) afterward so the newly
-   * connected data shows up immediately — a *reconnect* of an
-   * already-connected platform does not re-trigger this.
+   * the browser back to. The first time an account ever connects a given
+   * platform, fires one free automatic rescore (SYSTEM_CONNECT) afterward so
+   * the newly connected data shows up immediately. Once per platform per
+   * account: neither a reconnect nor disconnecting and connecting again
+   * re-triggers it (see freeConnectScoreUsed).
    */
   async handleOAuthCallback(code: string, state: string): Promise<string> {
     let decoded: {
@@ -1258,12 +1298,13 @@ export class CollaborationScoreService {
       { upsert: true },
     );
 
-    if (!existingConnection) {
+    if (!existingConnection && !(await this.freeConnectScoreUsed(decoded.userId, decoded.platform))) {
       // Best-effort — a failed free rescore must never break the OAuth
       // redirect the creator is mid-flow on. They'll still pick this up via
       // Sync/Re-analyze on their next visit either way.
       await this.runAudit(decoded.userId, decoded.role, "SYSTEM_CONNECT", {
         isPaid: false,
+        connectPlatform: decoded.platform,
       }).catch(() => {});
     }
 
@@ -1281,6 +1322,25 @@ export class CollaborationScoreService {
       // Not our state: the homepage.
     }
     return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${path}?connectError=${code}`;
+  }
+
+  /** True once this account has had its free score for connecting this platform. */
+  private async freeConnectScoreUsed(userId: string, platform: "instagram" | "facebook"): Promise<boolean> {
+    const used = await this.auditModel.exists({
+      userId: String(userId),
+      triggeredBy: "SYSTEM_CONNECT",
+      connectPlatform: platform,
+    });
+    return !!used;
+  }
+
+  /** Which platforms would still give this account a free score on connecting (the dashboard offer). */
+  async getFreeConnectScore(userId: string): Promise<{ instagram: boolean; facebook: boolean }> {
+    const [instagram, facebook] = await Promise.all([
+      this.freeConnectScoreUsed(userId, "instagram"),
+      this.freeConnectScoreUsed(userId, "facebook"),
+    ]);
+    return { instagram: !instagram, facebook: !facebook };
   }
 
   async disconnectPlatform(
