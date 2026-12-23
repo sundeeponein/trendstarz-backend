@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import axios from "axios";
+import { createHmac } from "crypto";
 import { META_GRAPH_VERSION } from "../utils/meta-graph.util";
 import { openSocialToken, socialTokenKeyReady } from "../utils/social-token-crypto.util";
 
@@ -88,6 +89,17 @@ export class MetaOAuthService {
     return { appId, appSecret, redirectUri };
   }
 
+  /**
+   * The token plus `appsecret_proof` (HMAC-SHA256 of the token, keyed with the
+   * app secret), so Meta's "Require app secret" setting can be on: a stolen
+   * token is useless without our secret. No proof when the secret is unset.
+   */
+  private tokenParams(platform: MetaPlatform, storedToken: string): { access_token: string; appsecret_proof?: string } {
+    const token = openSocialToken(storedToken);
+    const secret = process.env[platform === "instagram" ? "INSTAGRAM_APP_SECRET" : "META_APP_SECRET"];
+    return secret ? { access_token: token, appsecret_proof: appSecretProof(token, secret) } : { access_token: token };
+  }
+
   isConfigured(platform: MetaPlatform): boolean {
     const prefix = platform === "instagram" ? "INSTAGRAM" : "META";
     return !!(
@@ -159,7 +171,7 @@ export class MetaOAuthService {
   /** Another 60 days. Facebook repeats the long-lived exchange; Instagram has its own call. */
   async refreshLongLivedToken(platform: MetaPlatform, currentToken: string): Promise<MetaTokenResult> {
     if (platform === "facebook") return this.exchangeForLongLivedToken(platform, currentToken);
-    const params = { grant_type: "ig_refresh_token", access_token: openSocialToken(currentToken) };
+    const params = { grant_type: "ig_refresh_token", ...this.tokenParams("instagram", currentToken) };
     return this.requestToken(() => axios.get("https://graph.instagram.com/refresh_access_token", { params }));
   }
 
@@ -171,7 +183,7 @@ export class MetaOAuthService {
   async fetchMetaUserId(accessToken: string): Promise<string> {
     try {
       const resp = await axios.get(`${GRAPH_API_BASE}/me`, {
-        params: { access_token: openSocialToken(accessToken), fields: "id" },
+        params: { ...this.tokenParams("facebook", accessToken), fields: "id" },
       });
       if (!resp.data?.id) throw new Error("no id in the answer");
       return String(resp.data.id);
@@ -187,11 +199,11 @@ export class MetaOAuthService {
     try {
       const [pageResp, postsResp] = await Promise.all([
         axios.get(`${GRAPH_API_BASE}/${pageId}`, {
-          params: { access_token: openSocialToken(accessToken), fields: "followers_count" },
+          params: { ...this.tokenParams("facebook", accessToken), fields: "followers_count" },
         }),
         axios.get(`${GRAPH_API_BASE}/${pageId}/posts`, {
           params: {
-            access_token: openSocialToken(accessToken),
+            ...this.tokenParams("facebook", accessToken),
             fields: "likes.summary(true),comments.summary(true),created_time",
             limit: 20,
           },
@@ -225,7 +237,7 @@ export class MetaOAuthService {
       const [account, mediaResp] = await Promise.all([
         this.fetchInstagramAccount(accessToken),
         axios.get(`${INSTAGRAM_API_BASE}/${igAccountId}/media`, {
-          params: { access_token: openSocialToken(accessToken), fields: "like_count,comments_count,timestamp", limit: 20 },
+          params: { ...this.tokenParams("instagram", accessToken), fields: "like_count,comments_count,timestamp", limit: 20 },
         }),
       ]);
       const media: any[] = mediaResp.data?.data || [];
@@ -254,7 +266,7 @@ export class MetaOAuthService {
     try {
       const resp = await axios.get(`${INSTAGRAM_API_BASE}/me`, {
         params: {
-          access_token: openSocialToken(accessToken),
+          ...this.tokenParams("instagram", accessToken),
           fields: "id,user_id,username,followers_count",
         },
       });
@@ -280,7 +292,7 @@ export class MetaOAuthService {
     try {
       const resp = await axios.get(`${GRAPH_API_BASE}/me/accounts`, {
         params: {
-          access_token: openSocialToken(accessToken),
+          ...this.tokenParams("facebook", accessToken),
           fields: "id,name,username,link,followers_count",
           limit: 100,
         },
@@ -311,7 +323,7 @@ export class MetaOAuthService {
     if (platform === "instagram") return false;
     try {
       await axios.delete(`${GRAPH_API_BASE}/me/permissions`, {
-        params: { access_token: openSocialToken(accessToken) },
+        params: { ...this.tokenParams("facebook", accessToken) },
       });
       return true;
     } catch (err) {
@@ -322,4 +334,9 @@ export class MetaOAuthService {
       return false;
     }
   }
+}
+
+/** Meta's appsecret_proof: HMAC-SHA256 of the access token, keyed with the app secret, hex. */
+export function appSecretProof(accessToken: string, appSecret: string): string {
+  return createHmac("sha256", appSecret).update(accessToken).digest("hex");
 }

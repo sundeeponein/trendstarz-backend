@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
@@ -25,6 +26,8 @@ import { YoutubeCollectorService } from "./collectors/youtube-collector.service"
 import { InstagramCollectorService } from "./collectors/instagram-collector.service";
 import { FacebookCollectorService } from "./collectors/facebook-collector.service";
 import { LinkedinCollectorService } from "./collectors/linkedin-collector.service";
+import { platformSources } from "./platform-sources.util";
+import { SocialAccountVerificationService, toSocialProfileType } from "../social-account-verification/social-account-verification.service";
 import {
   CollaborationScorePlatform,
   CollectedPlatformData,
@@ -78,6 +81,7 @@ const META_CONNECT_STATE_PURPOSE = "meta_connect_state";
 
 @Injectable()
 export class CollaborationScoreService {
+  private readonly logger = new Logger(CollaborationScoreService.name);
   private readonly collectors: Record<
     CollaborationScorePlatform,
     ProfileCollector
@@ -100,6 +104,7 @@ export class CollaborationScoreService {
     private readonly settingsService: CollaborationScoreSettingsService,
     private readonly razorpayService: RazorpayService,
     private readonly metaOAuthService: MetaOAuthService,
+    private readonly socialVerification: SocialAccountVerificationService,
     youtubeCollector: YoutubeCollectorService,
     instagramCollector: InstagramCollectorService,
     facebookCollector: FacebookCollectorService,
@@ -372,7 +377,11 @@ export class CollaborationScoreService {
     let aiOutputTokens = 0;
     let aiCostUsd = 0;
 
-    if (settings.aiEnabled) {
+    // Free checks never call AI, whatever the switch says: only a paid
+    // re-check does, and only while admin has AI on. Admin re-runs, the
+    // nightly re-score and the score on connecting are always standard.
+    const useAi = settings.aiEnabled === true && trigger === "USER" && opts.isPaid === true;
+    if (useAi) {
       try {
         const aiCall = await this.aiService.analyzeContentSync({
           userId: String(userId),
@@ -392,6 +401,8 @@ export class CollaborationScoreService {
       }
     }
 
+    // The number is always the standard score, so paying never changes a
+    // creator's ranking. An AI review is kept beside it (aiAnalysis) as advice.
     const scores = this.rulesService.computeScores({
       profile,
       userType,
@@ -400,7 +411,7 @@ export class CollaborationScoreService {
       eligibility,
       collectedPlatforms,
       settings,
-      aiResult,
+      aiResult: null,
     });
 
     const previousCurrent: any = await this.auditModel
@@ -420,6 +431,8 @@ export class CollaborationScoreService {
           method: p.method,
           handle: p.handle,
           collectedAt: p.collectedAt,
+          // Read by us only (never typed-in): the figure brands see as verified.
+          followers: p.method === "API" && Number.isFinite(Number(p.followersOrSubscribers)) ? Number(p.followersOrSubscribers) : null,
           raw: p.raw,
           confidence: p.confidence,
           confidenceReason: p.confidenceReason,
@@ -443,6 +456,7 @@ export class CollaborationScoreService {
         categoryMatch: scores.categoryMatch,
         aiAnalysis: aiResult,
         aiUsed,
+        scoringMethod: aiUsed ? "standard+ai" : "standard",
         aiModel: aiUsed ? settings.aiModel : null,
         aiCallType: aiUsed ? "sync" : null,
         aiInputTokens,
@@ -665,6 +679,33 @@ export class CollaborationScoreService {
     return { platforms, hasChanges: platforms.some((p) => p.hasChanges) };
   }
 
+  /**
+   * Source labels plus admin ownership checks: a platform whose account an admin
+   * verified (and whose handle has not changed since) is marked ownershipVerified.
+   * Never fails the score answer — on error the labels go out without it.
+   */
+  private async platformSourcesFor(audit: any) {
+    const verified = new Set<string>();
+    try {
+      const userId = String(audit?.userId || "");
+      const model = audit?.userType === "Photographer" ? this.photographerModel : audit?.userType === "Brand" ? this.brandModel : this.influencerModel;
+      const profile: any = Types.ObjectId.isValid(userId)
+        ? await model.findById(userId).select("socialMedia.platform socialMedia.handle socialMedia.tier socialMedia.socialAccountId").lean()
+        : null;
+      if (profile) {
+        const statuses = await this.socialVerification.statusesForProfiles(toSocialProfileType(audit.userType), [profile]);
+        const perAccount = statuses.get(String(profile._id));
+        for (const entry of profile.socialMedia || []) {
+          const label = this.matchPlatform(entry?.platform);
+          if (label && perAccount?.get(String(entry?.socialAccountId))?.ownership === "verified") verified.add(label);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`Ownership labels skipped: ${err?.message || err}`);
+    }
+    return platformSources(audit, new Date(), verified);
+  }
+
   /** The fields canOpenProfile needs, from whichever account kind owns this id. */
   private async profileForVisibility(userId: string): Promise<any> {
     if (!Types.ObjectId.isValid(String(userId))) return null;
@@ -712,6 +753,7 @@ export class CollaborationScoreService {
         hasChanges,
         profileChanged: changes.profileChanged,
         platformChanges: changes.platformChanges,
+        platformSources: await this.platformSourcesFor(audit),
       };
     }
     // Others see a score only where they could open the profile itself
@@ -724,6 +766,7 @@ export class CollaborationScoreService {
       const filtered: any = {};
       for (const field of BRAND_SAFE_FIELDS)
         filtered[field] = (audit as any)[field];
+      filtered.platformSources = await this.platformSourcesFor(audit);
       return filtered;
     }
     // Any other role gets the same brand-safe projection by default —
@@ -731,6 +774,7 @@ export class CollaborationScoreService {
     const filtered: any = {};
     for (const field of BRAND_SAFE_FIELDS)
       filtered[field] = (audit as any)[field];
+    filtered.platformSources = await this.platformSourcesFor(audit);
     return filtered;
   }
 
@@ -947,7 +991,7 @@ export class CollaborationScoreService {
       .sort({ version: -1 })
       .limit(Math.min(50, Math.max(1, limit)))
       .select(
-        "version collaborationScore campaignReadiness trendstarzRecommended isPaid createdAt",
+        "version collaborationScore campaignReadiness trendstarzRecommended isPaid scoringMethod aiUsed createdAt",
       )
       .lean();
 
@@ -957,6 +1001,8 @@ export class CollaborationScoreService {
       campaignReadiness: entry.campaignReadiness,
       trendstarzRecommended: entry.trendstarzRecommended,
       isPaid: !!entry.isPaid,
+      // Older scores predate the field: AI blended in, if it ran at all.
+      scoringMethod: entry.scoringMethod || (entry.aiUsed ? "standard+ai" : "standard"),
       createdAt: entry.createdAt,
       scoreDelta:
         i + 1 < versions.length

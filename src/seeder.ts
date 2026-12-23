@@ -213,7 +213,7 @@ export async function seedDatabase(section?: string) {
   if (!section || section === "users") {
     // Seed Admin User (upsert to avoid duplicate key error)
     const adminSeed = sampleUsers.find((user: any) => user.role === "admin");
-    const adminEmail = adminSeed?.email || "admin@trendstarz.com";
+    const adminEmail = adminSeed?.email || "admin@trendstarz.in";
     const adminName = adminSeed?.name || "Admin";
     const adminPlainPassword = adminSeed?.password || "admin123";
     const adminPassword = await bcrypt.hash(adminPlainPassword, 10);

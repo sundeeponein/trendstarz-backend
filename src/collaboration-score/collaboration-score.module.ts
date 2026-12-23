@@ -13,6 +13,7 @@ import { PaymentSchema } from "../database/schemas/payment.schema";
 import { TransactionSchema } from "../database/schemas/transaction.schema";
 import { SocialOAuthConnectionSchema } from "../database/schemas/social-oauth-connection.schema";
 import { ProfileVerificationModule } from "../profile-verification/profile-verification.module";
+import { SocialAccountVerificationModule } from "../social-account-verification/social-account-verification.module";
 import { RazorpayService } from "../payment/razorpay.service";
 import { MetaOAuthService } from "../meta-oauth/meta-oauth.service";
 import { CollaborationScoreController } from "./collaboration-score.controller";
@@ -61,6 +62,7 @@ import { LinkedinCollectorService } from "./collectors/linkedin-collector.servic
       },
     ]),
     ProfileVerificationModule,
+    SocialAccountVerificationModule,
   ],
   controllers: [CollaborationScoreController],
   providers: [

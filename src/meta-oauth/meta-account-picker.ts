@@ -34,7 +34,7 @@ export interface PickedMetaAccount {
 }
 
 /**
- * Which account to connect: always the one on their TrendStarZ profile. An
+ * Which account to connect: always the one on their TrendStarz profile. An
  * Instagram login is exactly one account; a Facebook login can hold several
  * Pages. Only when the profile names none is a single available account accepted
  * as is. Anything else is refused with a reason instead of saving a wrong or

@@ -3,13 +3,13 @@
     "_id": "admin1",
     "role": "admin",
     "name": "Admin User",
-    "email": "admin@trendstarz.com",
+    "email": "admin@trendstarz.in",
     "password": "Admin@12321",
     "visible": true
   },
   {
     "name": "Alice Influencer",
-    "email": "alice@trendstarz.com",
+    "email": "alice@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876543210",
     "username": "alice_influencer",
@@ -27,7 +27,7 @@
   },
   {
     "name": "Bob Influencer",
-    "email": "bob@trendstarz.com",
+    "email": "bob@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876543211",
     "username": "bob_influencer",
@@ -46,7 +46,7 @@
   {
     "brandName": "Carol's Cosmetics",
     "brandUsername": "carol_cosmetics",
-    "email": "carol@trendstarz.com",
+    "email": "carol@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876543212",
     "brandLogo": [{ "url": "https://example.com/carol-logo.jpg", "public_id": "sample/carol-logo" }],
@@ -65,7 +65,7 @@
   {
     "brandName": "Techify",
     "brandUsername": "techify_brand",
-    "email": "techify@trendstarz.com",
+    "email": "techify@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876543213",
     "brandLogo": [{ "url": "https://example.com/techify-logo.jpg", "public_id": "sample/techify-logo" }],
@@ -82,7 +82,7 @@
   },
   {
     "name": "BobLee PhotoVideo Grapher",
-    "email": "BobLee@trendstarz.com",
+    "email": "BobLee@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876541132",
     "username": "boblee_creator",
@@ -100,7 +100,7 @@
   },
   {
     "name": "Riya Lenscraft",
-    "email": "riya.photographer@trendstarz.com",
+    "email": "riya.photographer@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876541140",
     "profileImages": [
@@ -130,7 +130,7 @@
   },
   {
     "name": "Arjun Frame Works",
-    "email": "arjun.videographer@trendstarz.com",
+    "email": "arjun.videographer@trendstarz.in",
     "password": "tesT@123",
     "phoneNumber": "9876541141",
     "profileImages": [

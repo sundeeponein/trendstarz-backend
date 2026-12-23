@@ -1,6 +1,6 @@
 import axios from "axios";
 import { sealSocialToken } from "../utils/social-token-crypto.util";
-import { MetaGraphError, MetaOAuthService } from "./meta-oauth.service";
+import { appSecretProof, MetaGraphError, MetaOAuthService } from "./meta-oauth.service";
 
 jest.mock("axios");
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -110,8 +110,20 @@ describe("MetaOAuthService", () => {
     mockedAxios.delete.mockResolvedValue({ data: true });
     await expect(service.revokePermissions("facebook", sealSocialToken("tok"))).resolves.toBe(true);
     expect(mockedAxios.delete).toHaveBeenCalledWith("https://graph.facebook.com/v27.0/me/permissions", {
-      params: { access_token: "tok" },
+      params: { access_token: "tok", appsecret_proof: appSecretProof("tok", "app-secret") },
     });
+  });
+
+  it("signs every token call with appsecret_proof from that platform's secret", async () => {
+    const last = (m: any) => m.mock.calls[m.mock.calls.length - 1] as any[];
+    expect(appSecretProof("tok", "app-secret")).toBe(require("crypto").createHmac("sha256", "app-secret").update("tok").digest("hex"));
+    mockedAxios.get.mockResolvedValue({ data: { id: "1", user_id: "2", username: "u", followers_count: 5, data: [] } });
+    await service.fetchMetaUserId(sealSocialToken("fb-tok"));
+    expect(last(mockedAxios.get)[1].params).toMatchObject({ access_token: "fb-tok", appsecret_proof: appSecretProof("fb-tok", "app-secret") });
+    await service.fetchInstagramAccount(sealSocialToken("ig-tok"));
+    expect(last(mockedAxios.get)[1].params).toMatchObject({ access_token: "ig-tok", appsecret_proof: appSecretProof("ig-tok", "ig-secret") });
+    await service.fetchFacebookPages(sealSocialToken("fb-tok"));
+    expect(last(mockedAxios.get)[1].params.appsecret_proof).toBe(appSecretProof("fb-tok", "app-secret"));
   });
 
   describe("Instagram login", () => {
@@ -154,7 +166,7 @@ describe("MetaOAuthService", () => {
       await service.refreshLongLivedToken("instagram", sealSocialToken("long"));
       expect(last(mockedAxios.get)).toEqual([
         "https://graph.instagram.com/refresh_access_token",
-        { params: { grant_type: "ig_refresh_token", access_token: "long" } },
+        { params: { grant_type: "ig_refresh_token", access_token: "long", appsecret_proof: appSecretProof("long", "ig-secret") } },
       ]);
     });
 

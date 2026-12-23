@@ -25,7 +25,7 @@ export async function purgeMetaPlatformData(
       .updateOne({ userId }, { $unset: Object.fromEntries(labels.map((l) => [`platforms.${l}`, ""])) }),
     db.collection("collaboration_audits").updateMany(
       { userId, platformsCollected: { $elemMatch: { platform: { $in: labels }, method: "API" } } },
-      { $set: { "platformsCollected.$[p].raw": null, "platformsCollected.$[p].handle": "", "platformsCollected.$[p].engagementNote": "" } },
+      { $set: { "platformsCollected.$[p].raw": null, "platformsCollected.$[p].handle": "", "platformsCollected.$[p].engagementNote": "", "platformsCollected.$[p].followers": null } },
       { arrayFilters: [{ "p.platform": { $in: labels }, "p.method": "API" }] },
     ),
   ]);

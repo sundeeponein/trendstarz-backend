@@ -39,7 +39,7 @@ export class MetaCallbacksController {
     return rows.length;
   }
 
-  /** Someone removed TrendStarZ from their Facebook/Instagram settings. */
+  /** Someone removed TrendStarz from their Facebook/Instagram settings. */
   @Post("deauthorize")
   @HttpCode(200)
   async deauthorize(@Body() body: any, @Res() res: Response) {
@@ -73,13 +73,13 @@ export class MetaCallbacksController {
       ? await this.connection.collection(META_DELETION_RECEIPTS).findOne({ code })
       : null;
     const text = receipt
-      ? `Completed on ${new Date(receipt.completedAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" })}. The Instagram/Facebook connection and the data TrendStarZ read through it have been deleted. Confirmation code: ${code}. To delete your TrendStarZ account as well, sign in and open Settings → Delete account.`
+      ? `Completed on ${new Date(receipt.completedAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" })}. The Instagram/Facebook connection and the data TrendStarz read through it have been deleted. Confirmation code: ${code}. To delete your TrendStarz account as well, sign in and open Settings → Delete account.`
       : "We could not find this confirmation code. Please check the link, or write to support@trendstarz.in.";
     return res
       .status(receipt ? 200 : 404)
       .type("text/html")
       .send(
-        `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Data deletion — TrendStarZ</title><body style="font:16px/1.6 system-ui;max-width:38rem;margin:3rem auto;padding:0 1rem"><h1 style="font-size:1.4rem">Data deletion request</h1><p>${text}</p></body></html>`,
+        `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Data deletion — TrendStarz</title><body style="font:16px/1.6 system-ui;max-width:38rem;margin:3rem auto;padding:0 1rem"><h1 style="font-size:1.4rem">Data deletion request</h1><p>${text}</p></body></html>`,
       );
   }
 }

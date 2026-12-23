@@ -91,6 +91,9 @@ export const CollaborationAuditSchema = new Schema(
         handle: { type: String, default: "" },
         collectedAt: { type: Date, default: Date.now },
         raw: { type: Schema.Types.Mixed, default: null },
+        // Follower count we read ourselves (API only). YouTube: cleared after 30
+        // days (youtube-audit-retention); Meta: cleared on disconnect (meta-data-purge).
+        followers: { type: Number, default: null },
         // Transparency: never let a sparse/unverified platform imply more
         // confidence than the data supports. See collector.interface.ts.
         confidence: { type: Number, default: 0 },
@@ -171,6 +174,10 @@ export const CollaborationAuditSchema = new Schema(
     // score. Kept after a disconnect, so each platform gives one free score per
     // account (reconnecting never gives another). "" for every other run.
     connectPlatform: { type: String, default: "" },
+    // How this score was made: "standard" (fixed rules) or "standard+ai"
+    // (fixed rules, plus an AI review saved in aiAnalysis that doesn't change
+    // the number). Only a paid re-check can be "standard+ai".
+    scoringMethod: { type: String, enum: ["standard", "standard+ai"], default: "standard" },
     // Hash of the profile details this score read (profileFingerprint): a
     // different hash today means the creator changed something, which
     // unlocks Re-Analyze. Internal only, never sent to anyone.

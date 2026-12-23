@@ -485,6 +485,7 @@ describe("Stage 3D-1a — scheduler", () => {
       find: jest.fn(() => ({
         toArray: () => Promise.resolve(name === "influencers" ? profiles : []),
       })),
+      updateMany: jest.fn(() => Promise.resolve({ modifiedCount: name === "collaboration_audits" ? 2 : 0 })),
     }));
     const chain = (v: any) => {
       const q: any = {
@@ -535,6 +536,20 @@ describe("Stage 3D-1a — scheduler", () => {
       else process.env[SCHEDULE_ENV_FLAG] = before;
     }
   };
+
+  it("clears YouTube figures older than 30 days from saved scores, every run", async () => {
+    await withFlag(undefined, async () => {
+      const { scheduler, collection } = setup();
+      const s = await scheduler.run(NOW);
+      expect(s!.retention.auditsCleared).toBe(2);
+      const audits = collection.mock.results.find((r: any, i: number) => collection.mock.calls[i][0] === "collaboration_audits")!.value;
+      const [filter, update, opts] = audits.updateMany.mock.calls[0];
+      const cutoff = new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000);
+      expect(filter.platformsCollected.$elemMatch).toEqual({ platform: "YouTube", method: "API", collectedAt: { $lt: cutoff }, $or: [{ raw: { $ne: null } }, { followers: { $ne: null } }] });
+      expect(update).toEqual({ $set: { "platformsCollected.$[p].raw": null, "platformsCollected.$[p].followers": null } });
+      expect(opts.arrayFilters).toEqual([{ "p.platform": "YouTube", "p.method": "API", "p.collectedAt": { $lt: cutoff } }]);
+    });
+  });
 
   it("switch off (default): retention still runs, nothing is observed", async () => {
     for (const v of [undefined, "", "false", "1", "TRUE "]) {

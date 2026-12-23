@@ -27,6 +27,7 @@ describe("CollaborationScoreService", () => {
   let syncStatusModel: any;
   let razorpayService: any;
   let metaOAuthService: any;
+  let socialVerification: any;
   let youtubeCollector: any;
 
   const fakeProfile = {
@@ -154,6 +155,7 @@ describe("CollaborationScoreService", () => {
       fetchMetaUserId: jest.fn().mockResolvedValue("9001"),
       revokePermissions: jest.fn().mockResolvedValue(true),
     };
+    socialVerification = { statusesForProfiles: jest.fn().mockResolvedValue(new Map()) };
     youtubeCollector = { platform: "YouTube" as const, collect: jest.fn().mockResolvedValue(null) };
     const instagramCollector = { platform: "Instagram" as const, collect: jest.fn().mockResolvedValue(null) } as any;
     const facebookCollector = { platform: "Facebook" as const, collect: jest.fn().mockResolvedValue(null) } as any;
@@ -174,6 +176,7 @@ describe("CollaborationScoreService", () => {
       settingsService,
       razorpayService,
       metaOAuthService,
+      socialVerification,
       youtubeCollector,
       instagramCollector,
       facebookCollector,
@@ -201,7 +204,7 @@ describe("CollaborationScoreService", () => {
     expect(createCallArg.aiModel).toBeNull();
   });
 
-  it("calls the AI service when aiEnabled is true, and threads its result into the rules computation", async () => {
+  it("with AI on, only a paid re-check calls AI; the number stays the standard score and the review is saved beside it", async () => {
     settingsService.getSettings.mockResolvedValue({
       aiEnabled: true,
       aiModel: "claude-sonnet-5",
@@ -229,14 +232,37 @@ describe("CollaborationScoreService", () => {
       costUsd: 0.001,
     });
 
+    // Free checks of every kind never call AI, even with the switch on.
     await service.runAudit("user-1", "influencer", "USER");
+    await service.runAudit("user-1", "influencer", "SYSTEM_CONNECT", { isPaid: false, connectPlatform: "instagram" });
+    await service.runAudit("user-1", "influencer", "ADMIN");
+    await service.runAudit("user-1", "influencer", "SYSTEM_NIGHTLY");
+    expect(aiService.analyzeContentSync).not.toHaveBeenCalled();
+    for (const [doc] of auditModel.create.mock.calls) {
+      expect(doc.aiUsed).toBe(false);
+      expect(doc.scoringMethod).toBe("standard");
+    }
+    auditModel.create.mockClear();
+    rulesService.computeScores.mockClear();
+
+    // The paid re-check (as the payment completes it) uses AI.
+    await service.runAudit("user-1", "influencer", "USER", { skipFreeGate: true, isPaid: true });
 
     expect(aiService.analyzeContentSync).toHaveBeenCalledTimes(1);
     const computeArg = rulesService.computeScores.mock.calls[0][0];
-    expect(computeArg.aiResult).toEqual(aiResult);
+    expect(computeArg.aiResult).toBeNull(); // AI never changes the number
     const createCallArg = auditModel.create.mock.calls[0][0];
     expect(createCallArg.aiUsed).toBe(true);
+    expect(createCallArg.aiAnalysis).toEqual(aiResult);
+    expect(createCallArg.scoringMethod).toBe("standard+ai");
+    expect(createCallArg.collaborationScore).toBe(60); // the standard score
     expect(createCallArg.aiCostUsd).toBe(0.001);
+  });
+
+  it("a paid re-check with AI off is a standard score", async () => {
+    await service.runAudit("user-1", "influencer", "USER", { skipFreeGate: true, isPaid: true });
+    expect(aiService.analyzeContentSync).not.toHaveBeenCalled();
+    expect(auditModel.create.mock.calls[0][0].scoringMethod).toBe("standard");
   });
 
   it("increments version and marks the previous audit non-current instead of overwriting history", async () => {
@@ -694,6 +720,7 @@ describe("CollaborationScoreService", () => {
         hasChanges: true, // saved before fingerprints: counts as changed
         profileChanged: true,
         platformChanges: false,
+        platformSources: [],
       });
     });
 
@@ -709,6 +736,7 @@ describe("CollaborationScoreService", () => {
         hasChanges: true, // saved before fingerprints: counts as changed
         profileChanged: true,
         platformChanges: false,
+        platformSources: [],
       });
     });
 
@@ -724,6 +752,39 @@ describe("CollaborationScoreService", () => {
       // Suggested pricing is creator-only guidance — never shown to brands.
       expect(result.pricingSuggestion).toBeUndefined();
       expect(result.categoryMatch).toEqual(["Fashion"]);
+    });
+
+    it("tells brands where figures came from, marking admin-verified accounts", async () => {
+      const id = "64b000000000000000000001";
+      auditModel.findOne.mockReturnValue(
+        q({
+          ...fullAudit,
+          userId: id,
+          platformsCollected: [
+            { platform: "YouTube", method: "API", handle: "UC1", followers: 25000, collectedAt: new Date(), confidence: 95, raw: { x: 1 } },
+            { platform: "LinkedIn", method: "SELF_REPORTED", handle: "a", collectedAt: new Date(), confidence: 35 },
+          ],
+        }),
+      );
+      influencerModel.findById.mockReturnValue(
+        q({ _id: id, socialMedia: [{ platform: "youtube", handle: "UC1", socialAccountId: "sa-yt" }, { platform: "LinkedIn", handle: "a", socialAccountId: "sa-li" }] }),
+      );
+      socialVerification.statusesForProfiles.mockResolvedValue(new Map([[id, new Map([["sa-yt", { ownership: "verified" }], ["sa-li", { ownership: "pending" }]])]]));
+      const result: any = await service.getAuditForUser(id, { userId: "brand-1", role: "brand" });
+      expect(result.platformsCollected).toBeUndefined();
+      expect(result.platformSources).toEqual([
+        expect.objectContaining({ platform: "YouTube", source: "public", followers: 25000, ownershipVerified: true }),
+        expect.objectContaining({ platform: "LinkedIn", source: "self_reported", followers: null, ownershipVerified: false }),
+      ]);
+    });
+
+    it("still answers when the ownership lookup fails", async () => {
+      const id = "64b000000000000000000002";
+      auditModel.findOne.mockReturnValue(q({ ...fullAudit, userId: id, platformsCollected: [] }));
+      socialVerification.statusesForProfiles.mockRejectedValue(new Error("db down"));
+      const result: any = await service.getAuditForUser(id, { userId: "brand-1", role: "brand" });
+      expect(result.collaborationScore).toBe(82);
+      expect(result.platformSources).toEqual([]);
     });
   });
 

@@ -1,0 +1,59 @@
+/**
+ * Where each platform's figures in a TrendScore came from, for creators and
+ * brands alike. Read from the stored audit at answer time, so old audits get
+ * labels too (without a follower number).
+ *
+ *  - "connected": Instagram/Facebook read through the creator's own Meta login,
+ *    which also proves the account is theirs.
+ *  - "public":    YouTube read from the public channel the creator linked
+ *    (real figures, but a link alone does not prove ownership).
+ *  - "self_reported": figures the creator typed in.
+ *
+ * A follower number is given only for figures we read ourselves, and for
+ * YouTube only while under 30 days old (YouTube API policy III.E.4.d; the
+ * nightly job also clears them). Disconnected Meta entries (handle cleared by
+ * meta-data-purge) and platforms with nothing to show are left out.
+ *
+ * ownershipVerified: Meta login proves ownership by itself; for the others it
+ * comes from an admin ownership check (social-account-verification).
+ */
+export type PlatformSourceKind = "connected" | "public" | "self_reported";
+
+export interface PlatformSource {
+  platform: string;
+  source: PlatformSourceKind;
+  followers: number | null;
+  checkedAt: Date | null;
+  /** An admin confirmed this account belongs to the creator (handle unchanged since). */
+  ownershipVerified: boolean;
+}
+
+const META_PLATFORMS = new Set(["Instagram", "Facebook"]);
+const YOUTUBE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function platformSources(
+  audit: any,
+  now: Date = new Date(),
+  ownershipVerified: Set<string> = new Set(),
+): PlatformSource[] {
+  const out: PlatformSource[] = [];
+  for (const p of audit?.platformsCollected || []) {
+    const platform = String(p?.platform || "");
+    if (!platform) continue;
+    const checkedAt = p?.collectedAt ? new Date(p.collectedAt) : null;
+    const rawFollowers = Number(p?.followers);
+    const followers = Number.isFinite(rawFollowers) && p?.followers != null && rawFollowers >= 0 ? rawFollowers : null;
+    if (p?.method === "API") {
+      if (META_PLATFORMS.has(platform)) {
+        if (!p?.handle) continue; // disconnected: its data was deleted
+        out.push({ platform, source: "connected", followers, checkedAt, ownershipVerified: true });
+      } else {
+        const fresh = !!checkedAt && now.getTime() - checkedAt.getTime() <= YOUTUBE_MAX_AGE_MS;
+        out.push({ platform, source: "public", followers: fresh ? followers : null, checkedAt, ownershipVerified: ownershipVerified.has(platform) });
+      }
+    } else if (Number(p?.confidence) > 0) {
+      out.push({ platform, source: "self_reported", followers: null, checkedAt, ownershipVerified: ownershipVerified.has(platform) });
+    }
+  }
+  return out;
+}

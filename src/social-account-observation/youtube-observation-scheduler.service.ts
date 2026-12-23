@@ -1,3 +1,4 @@
+import { purgeExpiredYoutubeAuditData } from "../collaboration-score/youtube-audit-retention";
 import { Injectable, Logger } from "@nestjs/common";
 import { InjectConnection, InjectModel } from "@nestjs/mongoose";
 import { Cron } from "@nestjs/schedule";
@@ -55,7 +56,7 @@ const HAS_YOUTUBE = {
 export interface YoutubeRunSummary {
   ranAt: string;
   enabled: boolean;
-  retention: { currentCleared: number; historyCleared: number; cutoff: string };
+  retention: { currentCleared: number; historyCleared: number; auditsCleared: number; cutoff: string };
   observation: {
     candidates: number;
     due: number;
@@ -104,6 +105,8 @@ export class YoutubeObservationSchedulerService {
     this.running = true;
     try {
       const purge = await this.observations.purgeExpiredYoutubeStatistics(now);
+      // Same 30-day rule for the YouTube figures kept with each TrendScore.
+      const audits = await purgeExpiredYoutubeAuditData(this.connection, now);
       const enabled = YoutubeObservationSchedulerService.isEnabled();
       const summary: YoutubeRunSummary = {
         ranAt: now.toISOString(),
@@ -111,6 +114,7 @@ export class YoutubeObservationSchedulerService {
         retention: {
           currentCleared: purge.current,
           historyCleared: purge.history,
+          auditsCleared: audits.cleared,
           cutoff: purge.cutoff.toISOString(),
         },
         observation: null,
