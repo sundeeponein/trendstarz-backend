@@ -27,6 +27,7 @@ import { InstagramCollectorService } from "./collectors/instagram-collector.serv
 import { FacebookCollectorService } from "./collectors/facebook-collector.service";
 import { LinkedinCollectorService } from "./collectors/linkedin-collector.service";
 import { platformSources } from "./platform-sources.util";
+import { CreatorInsightsService, metaInsightsEnabled } from "./creator-insights.service";
 import { SocialAccountVerificationService, toSocialProfileType } from "../social-account-verification/social-account-verification.service";
 import {
   CollaborationScorePlatform,
@@ -105,6 +106,7 @@ export class CollaborationScoreService {
     private readonly razorpayService: RazorpayService,
     private readonly metaOAuthService: MetaOAuthService,
     private readonly socialVerification: SocialAccountVerificationService,
+    private readonly creatorInsights: CreatorInsightsService,
     youtubeCollector: YoutubeCollectorService,
     instagramCollector: InstagramCollectorService,
     facebookCollector: FacebookCollectorService,
@@ -552,8 +554,7 @@ export class CollaborationScoreService {
           hasChanges: !!entry?.hasChanges,
         };
       },
-    );
-    return { platforms, hasChanges: platforms.some((p) => p.hasChanges) };
+    );    return { platforms, hasChanges: platforms.some((p) => p.hasChanges) };
   }
 
   /**
@@ -676,6 +677,8 @@ export class CollaborationScoreService {
         };
       },
     );
+    // Sync also refreshes the creator's weekly insights (not awaited; never throws).
+    void this.creatorInsights.refreshUser(userId);
     return { platforms, hasChanges: platforms.some((p) => p.hasChanges) };
   }
 
@@ -1225,12 +1228,14 @@ export class CollaborationScoreService {
   private oauthScopesFor(platform: "instagram" | "facebook"): string[] {
     if (platform === "instagram") {
       // Username, followers, and likes/comments/dates of their posts: all the score reads.
-      return ["instagram_business_basic"];
+      // Plus reach/views for the creator's own weekly insights (creator-only, never scored).
+      return metaInsightsEnabled() ? ["instagram_business_basic", "instagram_business_manage_insights"] : ["instagram_business_basic"];
     }
     return [
       "pages_show_list",
       "pages_read_engagement",
       "pages_read_user_content",
+      ...(metaInsightsEnabled() ? ["read_insights"] : []),
     ];
   }
 
@@ -1353,6 +1358,10 @@ export class CollaborationScoreService {
         connectPlatform: decoded.platform,
       }).catch(() => {});
     }
+
+    // Creator-only weekly insights: fetch straight away rather than waiting for Friday.
+    // Not awaited, so the redirect stays quick; refreshUser never throws.
+    void this.creatorInsights.refreshUser(decoded.userId, [decoded.platform]);
 
     const returnPath = this.connectReturnPath(decoded.role);
     return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${returnPath}?connected=${decoded.platform}`;

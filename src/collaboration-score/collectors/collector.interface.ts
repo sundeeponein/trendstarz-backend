@@ -13,6 +13,8 @@ export interface CollectedPost {
   views?: number;
   likes?: number;
   comments?: number;
+  /** Link to the post, where the platform gives one (YouTube). */
+  url?: string;
 }
 
 export interface CollectedPlatformData {

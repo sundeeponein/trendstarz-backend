@@ -168,6 +168,7 @@ export class YoutubeCollectorService implements ProfileCollector {
         views: Number(stats.viewCount || 0),
         likes: Number(stats.likeCount || 0),
         comments: Number(stats.commentCount || 0),
+        url: videoId ? `https://www.youtube.com/watch?v=${videoId}` : undefined,
       };
     });
   }

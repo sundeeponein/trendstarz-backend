@@ -29,4 +29,6 @@ export const PERSONAL_TRACES: Array<[collection: string, field: string, idType: 
   ["offer_email_sends", "userId", "string"],
   // Their rate history (old → new prices, approvals).
   ["price_changes", "userId", "string"],
+  // Their weekly Meta insights (reach, views, follower history).
+  ["creator_insights", "userId", "string"],
 ];

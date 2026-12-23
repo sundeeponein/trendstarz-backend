@@ -1,4 +1,6 @@
 import { Module } from "@nestjs/common";
+import { CreatorInsightSchema } from "../database/schemas/creator-insight.schema";
+import { CreatorInsightsService } from "./creator-insights.service";
 import { MongooseModule } from "@nestjs/mongoose";
 import {
   BrandSchema,
@@ -32,6 +34,7 @@ import { LinkedinCollectorService } from "./collectors/linkedin-collector.servic
   imports: [
     MongooseModule.forFeature([
       { name: "CollaborationAudit", schema: CollaborationAuditSchema, collection: "collaboration_audits" },
+      { name: "CreatorInsight", schema: CreatorInsightSchema, collection: "creator_insights" },
       {
         name: "CollaborationSyncStatus",
         schema: CollaborationSyncStatusSchema,
@@ -76,6 +79,7 @@ import { LinkedinCollectorService } from "./collectors/linkedin-collector.servic
     LinkedinCollectorService,
     CollaborationScoreNightlyService,
     SocialOAuthRefreshService,
+    CreatorInsightsService,
     // Not exported by PaymentModule — re-declared here the same way
     // MonetizationModule does; RazorpayService has no injected deps, so a
     // second instance is harmless (see razorpay.service.ts).

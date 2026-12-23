@@ -314,6 +314,112 @@ export class MetaOAuthService {
   }
 
   /**
+   * Weekly insights for a connected Instagram account (creator-only display,
+   * never scored). Per recent post: reach and views; account: reach and views
+   * over the last 30 days. Posts Meta has no insights for (too new, stories,
+   * missing permission) are skipped. Throws a MetaGraphError when the account
+   * call itself fails, so the caller can say why.
+   */
+  async getInstagramInsights(igAccountId: string, accessToken: string, now = new Date()): Promise<RawInsights> {
+    const params = this.tokenParams("instagram", accessToken);
+    const until = Math.floor(now.getTime() / 1000);
+    const since = until - 30 * 86400;
+    let account: any;
+    try {
+      account = await axios.get(`${INSTAGRAM_API_BASE}/${igAccountId}/insights`, {
+        params: { ...params, metric: "reach,views", period: "day", metric_type: "total_value", since, until },
+      });
+    } catch (err) {
+      throw toMetaGraphError(err);
+    }
+    const totals = totalValues(account.data?.data);
+    const mediaResp = await axios
+      .get(`${INSTAGRAM_API_BASE}/${igAccountId}/media`, {
+        params: { ...params, fields: "id,media_type,media_product_type,timestamp,permalink", limit: INSIGHT_POSTS },
+      })
+      .catch(() => null);
+    const posts: RawPostInsight[] = [];
+    for (const m of (mediaResp?.data?.data || []).slice(0, INSIGHT_POSTS)) {
+      try {
+        const r = await axios.get(`${INSTAGRAM_API_BASE}/${m.id}/insights`, { params: { ...params, metric: "reach,views" } });
+        const v = lifetimeValues(r.data?.data);
+        if (v.reach == null) continue;
+        posts.push({
+          kind: String(m.media_product_type || m.media_type || "POST"),
+          postedAt: m.timestamp ? new Date(m.timestamp) : null,
+          reach: v.reach,
+          views: v.views ?? null,
+          permalink: typeof m.permalink === "string" ? m.permalink : null,
+        });
+      } catch {
+        // No insights for this post (too new, a story, or not allowed): skip it.
+      }
+    }
+    return { reach30d: totals.reach ?? null, views30d: totals.views ?? null, posts };
+  }
+
+  /**
+   * Weekly insights for a connected Facebook Page. Insights need the Page's
+   * own token, asked for with the stored user token and never saved. Meta
+   * replaced reach/impressions with "media views" metrics in 2026:
+   * page_total_media_view_unique (people) and page_media_view (views), per post
+   * post_total_media_view_unique.
+   */
+  async getFacebookPageInsights(pageId: string, accessToken: string): Promise<RawInsights> {
+    let pageToken: string;
+    let page: any;
+    try {
+      const tokenResp = await axios.get(`${GRAPH_API_BASE}/${pageId}`, {
+        params: { ...this.tokenParams("facebook", accessToken), fields: "access_token" },
+      });
+      pageToken = String(tokenResp.data?.access_token || "");
+      if (!pageToken) throw new Error("no Page token");
+      page = await axios.get(`${GRAPH_API_BASE}/${pageId}/insights`, {
+        params: { ...this.pageTokenParams(pageToken), metric: "page_total_media_view_unique,page_media_view", period: "days_28" },
+      });
+    } catch (err) {
+      throw toMetaGraphError(err);
+    }
+    const latest = latestValues(page.data?.data);
+    const postsResp = await axios
+      .get(`${GRAPH_API_BASE}/${pageId}/posts`, {
+        params: { ...this.pageTokenParams(pageToken), fields: "id,created_time,permalink_url", limit: INSIGHT_POSTS },
+      })
+      .catch(() => null);
+    const posts: RawPostInsight[] = [];
+    for (const p of (postsResp?.data?.data || []).slice(0, INSIGHT_POSTS)) {
+      try {
+        const r = await axios.get(`${GRAPH_API_BASE}/${p.id}/insights`, {
+          params: { ...this.pageTokenParams(pageToken), metric: "post_total_media_view_unique" },
+        });
+        const v = latestValues(r.data?.data);
+        const reach = v.post_total_media_view_unique;
+        if (reach == null) continue;
+        posts.push({
+          kind: "POST",
+          postedAt: p.created_time ? new Date(p.created_time) : null,
+          reach,
+          views: null,
+          permalink: typeof p.permalink_url === "string" ? p.permalink_url : null,
+        });
+      } catch {
+        // No insights for this post: skip it.
+      }
+    }
+    return {
+      reach30d: latest.page_total_media_view_unique ?? null,
+      views30d: latest.page_media_view ?? null,
+      posts,
+    };
+  }
+
+  /** A Page token with its own proof (the proof is always for the token sent). */
+  private pageTokenParams(pageToken: string): { access_token: string; appsecret_proof?: string } {
+    const secret = process.env.META_APP_SECRET;
+    return secret ? { access_token: pageToken, appsecret_proof: appSecretProof(pageToken, secret) } : { access_token: pageToken };
+  }
+
+  /**
    * Removes our app from the person's account on Meta's side. Only Facebook
    * offers this; Instagram login has no such call (the person removes us in
    * Instagram's own settings), so it answers false. Never throws: a local
@@ -339,4 +445,47 @@ export class MetaOAuthService {
 /** Meta's appsecret_proof: HMAC-SHA256 of the access token, keyed with the app secret, hex. */
 export function appSecretProof(accessToken: string, appSecret: string): string {
   return createHmac("sha256", appSecret).update(accessToken).digest("hex");
+}
+
+/** How many recent posts the weekly insights look at. */
+export const INSIGHT_POSTS = 12;
+
+export interface RawPostInsight {
+  kind: string;
+  postedAt: Date | null;
+  reach: number;
+  views: number | null;
+  permalink: string | null;
+}
+
+export interface RawInsights {
+  reach30d: number | null;
+  views30d: number | null;
+  posts: RawPostInsight[];
+}
+
+const num = (v: any): number | undefined => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : undefined);
+
+/** Instagram total_value answers: [{ name, total_value: { value } }]. */
+function totalValues(rows: any): Record<string, number | undefined> {
+  const out: Record<string, number | undefined> = {};
+  for (const r of Array.isArray(rows) ? rows : []) out[String(r?.name)] = num(r?.total_value?.value);
+  return out;
+}
+
+/** Lifetime media insights: [{ name, values: [{ value }] }]. */
+function lifetimeValues(rows: any): Record<string, number | undefined> {
+  const out: Record<string, number | undefined> = {};
+  for (const r of Array.isArray(rows) ? rows : []) out[String(r?.name)] = num(r?.values?.[0]?.value ?? r?.total_value?.value);
+  return out;
+}
+
+/** Period answers (days_28, lifetime): the most recent value of each metric. */
+function latestValues(rows: any): Record<string, number | undefined> {
+  const out: Record<string, number | undefined> = {};
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const values = Array.isArray(r?.values) ? r.values : [];
+    out[String(r?.name)] = num(values[values.length - 1]?.value);
+  }
+  return out;
 }

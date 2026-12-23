@@ -486,6 +486,7 @@ describe("Stage 3D-1a — scheduler", () => {
         toArray: () => Promise.resolve(name === "influencers" ? profiles : []),
       })),
       updateMany: jest.fn(() => Promise.resolve({ modifiedCount: name === "collaboration_audits" ? 2 : 0 })),
+      deleteMany: jest.fn(() => Promise.resolve({ deletedCount: 0 })),
     }));
     const chain = (v: any) => {
       const q: any = {
@@ -548,6 +549,8 @@ describe("Stage 3D-1a — scheduler", () => {
       expect(filter.platformsCollected.$elemMatch).toEqual({ platform: "YouTube", method: "API", collectedAt: { $lt: cutoff }, $or: [{ raw: { $ne: null } }, { followers: { $ne: null } }] });
       expect(update).toEqual({ $set: { "platformsCollected.$[p].raw": null, "platformsCollected.$[p].followers": null } });
       expect(opts.arrayFilters).toEqual([{ "p.platform": "YouTube", "p.method": "API", "p.collectedAt": { $lt: cutoff } }]);
+      const insights = collection.mock.results.find((r: any, i: number) => collection.mock.calls[i][0] === "creator_insights")!.value;
+      expect(insights.deleteMany).toHaveBeenCalledWith({ platform: "youtube", checkedAt: { $lt: cutoff } });
     });
   });
 

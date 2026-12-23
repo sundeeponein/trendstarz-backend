@@ -37,6 +37,7 @@ const PERSONAL_TRACES = [
   // Which Premium offer emails they were sent.
   ['offer_email_sends', 'userId', 'string'],
   ['price_changes', 'userId', 'string'],
+  ['creator_insights', 'userId', 'string'],
 ];
 
 async function findOrphans(db) {

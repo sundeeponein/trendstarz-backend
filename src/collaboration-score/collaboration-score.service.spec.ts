@@ -28,6 +28,7 @@ describe("CollaborationScoreService", () => {
   let razorpayService: any;
   let metaOAuthService: any;
   let socialVerification: any;
+  let creatorInsights: any;
   let youtubeCollector: any;
 
   const fakeProfile = {
@@ -155,6 +156,7 @@ describe("CollaborationScoreService", () => {
       fetchMetaUserId: jest.fn().mockResolvedValue("9001"),
       revokePermissions: jest.fn().mockResolvedValue(true),
     };
+    creatorInsights = { refreshUser: jest.fn().mockResolvedValue(undefined) };
     socialVerification = { statusesForProfiles: jest.fn().mockResolvedValue(new Map()) };
     youtubeCollector = { platform: "YouTube" as const, collect: jest.fn().mockResolvedValue(null) };
     const instagramCollector = { platform: "Instagram" as const, collect: jest.fn().mockResolvedValue(null) } as any;
@@ -177,6 +179,7 @@ describe("CollaborationScoreService", () => {
       razorpayService,
       metaOAuthService,
       socialVerification,
+      creatorInsights,
       youtubeCollector,
       instagramCollector,
       facebookCollector,
@@ -982,7 +985,7 @@ describe("CollaborationScoreService", () => {
       expect(metaOAuthService.getAuthorizationUrl).toHaveBeenCalledWith(
         "instagram",
         expect.any(String),
-        ["instagram_business_basic"],
+        ["instagram_business_basic", "instagram_business_manage_insights"],
       );
     });
 
@@ -1167,7 +1170,7 @@ describe("CollaborationScoreService", () => {
       metaOAuthService.revokePermissions.mockResolvedValue(removed);
       const result = await service.disconnectPlatform("507f1f77bcf86cd799439011", "instagram");
       expect(metaOAuthService.revokePermissions).toHaveBeenCalledWith("instagram", "token-abc");
-      expect(db.deleteMany).toHaveBeenCalledTimes(2);
+      expect(db.deleteMany).toHaveBeenCalledTimes(3);
       expect(connectionModel.deleteOne).toHaveBeenCalledWith({ _id: "conn-1" });
       expect(result).toEqual({ success: true, metaAccessRemoved: removed });
     });

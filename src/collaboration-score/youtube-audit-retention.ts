@@ -24,5 +24,7 @@ export async function purgeExpiredYoutubeAuditData(db: Collections, now: Date): 
     { $set: { "platformsCollected.$[p].raw": null, "platformsCollected.$[p].followers": null } },
     { arrayFilters: [{ "p.platform": "YouTube", "p.method": "API", "p.collectedAt": { $lt: cutoff } }] },
   );
+  // The creator's YouTube insights (public figures, titles): gone once not refreshed for 30 days.
+  await db.collection("creator_insights").deleteMany({ platform: "youtube", checkedAt: { $lt: cutoff } });
   return { cleared: Number(res?.modifiedCount || 0), cutoff };
 }

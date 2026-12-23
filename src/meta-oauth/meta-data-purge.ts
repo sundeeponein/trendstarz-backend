@@ -19,6 +19,8 @@ export async function purgeMetaPlatformData(
   const labels = platforms.map((p) => LABEL[p]);
   await Promise.all([
     db.collection("social_account_observations").deleteMany({ profileId: userId, source: { $in: platforms } }),
+    // Weekly creator insights (reach, views, follower history).
+    db.collection("creator_insights").deleteMany({ userId, platform: { $in: platforms } }),
     db.collection("social_account_observation_history").deleteMany({ profileId: userId, source: { $in: platforms } }),
     db
       .collection("collaboration_sync_status")

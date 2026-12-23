@@ -1,4 +1,5 @@
 import { rateRangeTable } from "./rate-suggestion.util";
+import { CreatorInsightsService } from "./creator-insights.service";
 import {
   BadRequestException,
   Body,
@@ -43,6 +44,7 @@ export class CollaborationScoreController {
   constructor(
     private readonly service: CollaborationScoreService,
     private readonly settingsService: CollaborationScoreSettingsService,
+    private readonly creatorInsights: CreatorInsightsService,
   ) {}
 
   private requesterId(req: any): string {
@@ -172,6 +174,13 @@ export class CollaborationScoreController {
   getConnections(@Req() req: any) {
     const requesterId = this.requesterId(req);
     return this.service.getConnections(requesterId);
+  }
+
+  /** GET /api/audit/my-insights — self-only weekly Meta insights (reach, views, follower change). Never for others. */
+  @UseGuards(JwtAuthGuard)
+  @Get("my-insights")
+  getMyInsights(@Req() req: any) {
+    return this.creatorInsights.getForUser(this.requesterId(req));
   }
 
   /** GET /api/audit/free-connect-score — self-only; which platforms still give a free score on connecting. */

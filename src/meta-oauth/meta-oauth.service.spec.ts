@@ -126,6 +126,41 @@ describe("MetaOAuthService", () => {
     expect(last(mockedAxios.get)[1].params.appsecret_proof).toBe(appSecretProof("fb-tok", "app-secret"));
   });
 
+  it("reads Instagram insights with proof, skipping posts Meta has no insights for", async () => {
+    mockedAxios.get.mockImplementation(async (url: string) => {
+      if (url.endsWith("/ig1/insights")) return { data: { data: [{ name: "reach", total_value: { value: 50000 } }, { name: "views", total_value: { value: 61000 } }] } };
+      if (url.endsWith("/ig1/media")) return { data: { data: [{ id: "m1", media_product_type: "REELS", timestamp: "2026-12-10T00:00:00Z", permalink: "https://instagram.com/p/1" }, { id: "m2" }] } };
+      if (url.endsWith("/m1/insights")) return { data: { data: [{ name: "reach", values: [{ value: 4200 }] }, { name: "views", values: [{ value: 5000 }] }] } };
+      throw new Error("no insights");
+    });
+    const out = await service.getInstagramInsights("ig1", sealSocialToken("tok"), new Date("2026-12-25T00:00:00Z"));
+    expect(out).toEqual({
+      reach30d: 50000,
+      views30d: 61000,
+      posts: [{ kind: "REELS", postedAt: new Date("2026-12-10T00:00:00Z"), reach: 4200, views: 5000, permalink: "https://instagram.com/p/1" }],
+    });
+    const accountCall = mockedAxios.get.mock.calls.find((c: any) => String(c[0]).endsWith("/ig1/insights")) as any;
+    expect(accountCall[1].params).toMatchObject({ metric: "reach,views", metric_type: "total_value", appsecret_proof: appSecretProof("tok", "ig-secret") });
+    mockedAxios.get.mockReset();
+  });
+
+  it("reads Facebook Page insights with the Page's own token and proof", async () => {
+    mockedAxios.get.mockImplementation(async (url: string, cfg: any) => {
+      if (url.endsWith("/pg1") && cfg.params.fields === "access_token") return { data: { access_token: "page-tok" } };
+      if (url.endsWith("/pg1/insights")) return { data: { data: [{ name: "page_total_media_view_unique", values: [{ value: 10 }, { value: 7000 }] }, { name: "page_media_view", values: [{ value: 9000 }] }] } };
+      if (url.endsWith("/pg1/posts")) return { data: { data: [{ id: "p1", created_time: "2026-12-10T00:00:00+0000" }] } };
+      if (url.endsWith("/p1/insights")) return { data: { data: [{ name: "post_total_media_view_unique", values: [{ value: 1600 }] }] } };
+      throw new Error("unexpected " + url);
+    });
+    const out = await service.getFacebookPageInsights("pg1", sealSocialToken("user-tok"));
+    expect(out.reach30d).toBe(7000);
+    expect(out.views30d).toBe(9000);
+    expect(out.posts).toEqual([expect.objectContaining({ reach: 1600 })]);
+    const pageCall = mockedAxios.get.mock.calls.find((c: any) => String(c[0]).endsWith("/pg1/insights")) as any;
+    expect(pageCall[1].params).toMatchObject({ access_token: "page-tok", appsecret_proof: appSecretProof("page-tok", "app-secret") });
+    mockedAxios.get.mockReset();
+  });
+
   describe("Instagram login", () => {
     const last = (m: any) => m.mock.calls[m.mock.calls.length - 1] as any[];
 
