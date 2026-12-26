@@ -1227,9 +1227,15 @@ export class CollaborationScoreService {
 
   private oauthScopesFor(platform: "instagram" | "facebook"): string[] {
     if (platform === "instagram") {
-      // Username, followers, and likes/comments/dates of their posts: all the score reads.
-      // Plus reach/views for the creator's own weekly insights (creator-only, never scored).
-      return metaInsightsEnabled() ? ["instagram_business_basic", "instagram_business_manage_insights"] : ["instagram_business_basic"];
+      // Through Facebook login: the Page list finds the Instagram account linked to a Page;
+      // instagram_basic reads username, followers and likes/comments/dates of posts (all the
+      // score reads), plus reach/views for the creator's weekly insights (never scored).
+      return [
+        "instagram_basic",
+        "pages_show_list",
+        "pages_read_engagement",
+        ...(metaInsightsEnabled() ? ["instagram_manage_insights"] : []),
+      ];
     }
     return [
       "pages_show_list",
@@ -1407,7 +1413,14 @@ export class CollaborationScoreService {
       .select("+accessToken");
     if (!connection) return { success: true };
 
-    const metaAccessRemoved = await this.metaOAuthService.revokePermissions(platform, connection.accessToken);
+    // One Facebook login serves both: while Instagram stays connected, removing the whole
+    // app on Facebook would cut Instagram off too (it needs the Page permissions).
+    const keepForInstagram =
+      platform === "facebook" &&
+      !!(await this.connectionModel.exists({ userId: String(userId), platform: "instagram", revokedAt: null }));
+    const metaAccessRemoved = keepForInstagram
+      ? false
+      : await this.metaOAuthService.revokePermissions(platform, connection.accessToken);
     await purgeMetaPlatformData(this.connectionModel.db, String(userId), [platform]);
     await this.connectionModel.deleteOne({ _id: connection._id });
     return { success: true, metaAccessRemoved };

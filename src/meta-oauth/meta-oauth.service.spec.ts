@@ -15,9 +15,8 @@ describe("MetaOAuthService", () => {
       ...ORIGINAL_ENV,
       META_APP_ID: "app-id",
       META_APP_SECRET: "app-secret",
-      INSTAGRAM_APP_ID: "ig-app",
-      INSTAGRAM_APP_SECRET: "ig-secret",
       META_OAUTH_REDIRECT_URI: "https://example.com/callback",
+      META_LOGIN_CONFIG_ID: "",
       SOCIAL_TOKEN_ENCRYPTION_KEY: "ab".repeat(32),
     };
     service = new MetaOAuthService();
@@ -114,14 +113,14 @@ describe("MetaOAuthService", () => {
     });
   });
 
-  it("signs every token call with appsecret_proof from that platform's secret", async () => {
+  it("signs every token call with appsecret_proof from the Meta app secret", async () => {
     const last = (m: any) => m.mock.calls[m.mock.calls.length - 1] as any[];
     expect(appSecretProof("tok", "app-secret")).toBe(require("crypto").createHmac("sha256", "app-secret").update("tok").digest("hex"));
     mockedAxios.get.mockResolvedValue({ data: { id: "1", user_id: "2", username: "u", followers_count: 5, data: [] } });
     await service.fetchMetaUserId(sealSocialToken("fb-tok"));
     expect(last(mockedAxios.get)[1].params).toMatchObject({ access_token: "fb-tok", appsecret_proof: appSecretProof("fb-tok", "app-secret") });
-    await service.fetchInstagramAccount(sealSocialToken("ig-tok"));
-    expect(last(mockedAxios.get)[1].params).toMatchObject({ access_token: "ig-tok", appsecret_proof: appSecretProof("ig-tok", "ig-secret") });
+    await service.fetchInstagramAccount(sealSocialToken("ig-tok"), "ig1");
+    expect(last(mockedAxios.get)[1].params).toMatchObject({ access_token: "ig-tok", appsecret_proof: appSecretProof("ig-tok", "app-secret") });
     await service.fetchFacebookPages(sealSocialToken("fb-tok"));
     expect(last(mockedAxios.get)[1].params.appsecret_proof).toBe(appSecretProof("fb-tok", "app-secret"));
   });
@@ -140,7 +139,7 @@ describe("MetaOAuthService", () => {
       posts: [{ kind: "REELS", postedAt: new Date("2026-12-10T00:00:00Z"), reach: 4200, views: 5000, permalink: "https://instagram.com/p/1" }],
     });
     const accountCall = mockedAxios.get.mock.calls.find((c: any) => String(c[0]).endsWith("/ig1/insights")) as any;
-    expect(accountCall[1].params).toMatchObject({ metric: "reach,views", metric_type: "total_value", appsecret_proof: appSecretProof("tok", "ig-secret") });
+    expect(accountCall[1].params).toMatchObject({ metric: "reach,views", metric_type: "total_value", appsecret_proof: appSecretProof("tok", "app-secret") });
     mockedAxios.get.mockReset();
   });
 
@@ -161,53 +160,61 @@ describe("MetaOAuthService", () => {
     mockedAxios.get.mockReset();
   });
 
-  describe("Instagram login", () => {
+  describe("Instagram through Facebook login", () => {
     const last = (m: any) => m.mock.calls[m.mock.calls.length - 1] as any[];
 
-    it("uses its own app id and is switched on separately from Facebook", () => {
-      const url = new URL(service.getAuthorizationUrl("instagram", "st", ["instagram_business_basic"]));
-      expect(url.origin + url.pathname).toBe("https://www.instagram.com/oauth/authorize");
-      expect(url.searchParams.get("client_id")).toBe("ig-app");
-      process.env.META_APP_ID = "";
+    it("uses Facebook's dialog and the one Meta app for both platforms", () => {
+      const url = new URL(service.getAuthorizationUrl("instagram", "st", ["instagram_basic", "pages_show_list"]));
+      expect(url.origin + url.pathname).toBe("https://www.facebook.com/v27.0/dialog/oauth");
+      expect(url.searchParams.get("client_id")).toBe("app-id");
+      expect(url.searchParams.get("scope")).toBe("instagram_basic,pages_show_list");
       expect(service.isConfigured("instagram")).toBe(true);
-      process.env.INSTAGRAM_APP_SECRET = "";
+      process.env.META_APP_SECRET = "";
       expect(service.isConfigured("instagram")).toBe(false);
     });
 
-    it("exchanges the code (minus Instagram's #_) and reads the nested answer", async () => {
-      mockedAxios.post.mockResolvedValue({ data: { data: [{ access_token: "short", user_id: "178" }] } });
-      await expect(service.exchangeCodeForToken("instagram", "abc#_")).resolves.toEqual({
-        accessToken: "short",
-        expiresInSeconds: null,
-      });
-      const [url, body] = last(mockedAxios.post);
-      expect(url).toBe("https://api.instagram.com/oauth/access_token");
-      expect(Object.fromEntries(body)).toEqual({
-        client_id: "ig-app",
-        client_secret: "ig-secret",
-        redirect_uri: "https://example.com/callback",
-        code: "abc",
-        grant_type: "authorization_code",
-      });
+    it.each(["instagram", "facebook"] as const)("asks with the Login for Business configuration when set (%s)", (platform) => {
+      process.env.META_LOGIN_CONFIG_ID = " 123456 ";
+      const url = new URL(service.getAuthorizationUrl(platform, "st", ["instagram_basic"]));
+      expect(url.searchParams.get("config_id")).toBe("123456");
+      expect(url.searchParams.get("override_default_response_type")).toBe("true");
+      expect(url.searchParams.get("response_type")).toBe("code");
+      expect(url.searchParams.has("scope")).toBe(false);
     });
 
-    it("gets and refreshes the 60-day token, opening the stored one", async () => {
+    it("exchanges, extends and refreshes tokens on graph.facebook.com", async () => {
       mockedAxios.get.mockResolvedValue({ data: { access_token: "long", expires_in: 5183944 } });
-      await service.exchangeForLongLivedToken("instagram", "short");
+      await service.exchangeCodeForToken("instagram", "abc");
       expect(last(mockedAxios.get)).toEqual([
-        "https://graph.instagram.com/access_token",
-        { params: { grant_type: "ig_exchange_token", client_secret: "ig-secret", access_token: "short" } },
+        "https://graph.facebook.com/v27.0/oauth/access_token",
+        { params: { client_id: "app-id", client_secret: "app-secret", redirect_uri: "https://example.com/callback", code: "abc" } },
       ]);
       await service.refreshLongLivedToken("instagram", sealSocialToken("long"));
       expect(last(mockedAxios.get)).toEqual([
-        "https://graph.instagram.com/refresh_access_token",
-        { params: { grant_type: "ig_refresh_token", access_token: "long", appsecret_proof: appSecretProof("long", "ig-secret") } },
+        "https://graph.facebook.com/v27.0/oauth/access_token",
+        { params: { grant_type: "fb_exchange_token", client_id: "app-id", client_secret: "app-secret", fb_exchange_token: "long" } },
       ]);
     });
 
-    it("reports that access was not removed: Instagram has no call for it", async () => {
-      await expect(service.revokePermissions("instagram", "tok")).resolves.toBe(false);
-      expect(mockedAxios.delete).not.toHaveBeenCalled();
+    it("lists the Instagram accounts linked to the shared Pages, skipping Pages without one", async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        data: { data: [{ id: "p1", instagram_business_account: { id: "178", username: "creator", followers_count: 900 } }, { id: "p2" }] },
+      });
+      await expect(service.fetchInstagramAccounts(sealSocialToken("tok"))).resolves.toEqual([
+        { id: "178", pageId: "p1", username: "creator", followersCount: 900 },
+      ]);
+      const [url, cfg] = last(mockedAxios.get);
+      expect(url).toBe("https://graph.facebook.com/v27.0/me/accounts");
+      expect(cfg.params.fields).toContain("instagram_business_account{id,username,followers_count}");
+    });
+
+    it("disconnecting Instagram removes only the Instagram permissions", async () => {
+      mockedAxios.delete.mockResolvedValue({ data: true });
+      await expect(service.revokePermissions("instagram", sealSocialToken("tok"))).resolves.toBe(true);
+      expect(mockedAxios.delete.mock.calls.map((c: any) => c[0])).toEqual([
+        "https://graph.facebook.com/v27.0/me/permissions/instagram_basic",
+        "https://graph.facebook.com/v27.0/me/permissions/instagram_manage_insights",
+      ]);
     });
   });
 
@@ -239,13 +246,13 @@ describe("MetaOAuthService", () => {
 
     it("fetchInstagramAccount returns id, username and followers", async () => {
       mockedAxios.get.mockResolvedValueOnce({
-        data: { id: "55", user_id: "178", username: "creator123", followers_count: 8450 },
+        data: { id: "178", username: "creator123", followers_count: 8450 },
       });
       await expect(
-        service.fetchInstagramAccount("tok"),
+        service.fetchInstagramAccount("tok", "178"),
       ).resolves.toEqual({
         id: "178",
-        appScopedId: "55",
+        pageId: "",
         username: "creator123",
         followersCount: 8450,
       });
@@ -283,7 +290,7 @@ describe("MetaOAuthService", () => {
     it.each([
       [
         "fetchInstagramAccount",
-        (s: MetaOAuthService) => s.fetchInstagramAccount("EAAG-secret"),
+        (s: MetaOAuthService) => s.fetchInstagramAccount("EAAG-secret", "178"),
       ],
       [
         "fetchFacebookPages",

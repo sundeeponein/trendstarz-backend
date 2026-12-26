@@ -34,14 +34,13 @@ export interface PickedMetaAccount {
 }
 
 /**
- * Which account to connect: always the one on their TrendStarz profile. An
- * Instagram login is exactly one account; a Facebook login can hold several
- * Pages. Only when the profile names none is a single available account accepted
+ * Which account to connect: always the one on their TrendStarz profile. A
+ * Facebook login can hold several Pages (and their linked Instagram accounts). Only when the profile names none is a single available account accepted
  * as is. Anything else is refused with a reason instead of saving a wrong or
  * empty connection.
  */
 export async function pickMetaAccount(
-  meta: Pick<MetaOAuthService, "fetchFacebookPages" | "fetchInstagramAccount" | "fetchMetaUserId">,
+  meta: Pick<MetaOAuthService, "fetchFacebookPages" | "fetchInstagramAccounts" | "fetchMetaUserId">,
   platform: "instagram" | "facebook",
   accessToken: string,
   declaredHandles: unknown[],
@@ -52,17 +51,24 @@ export async function pickMetaAccount(
     new MetaConnectError("account_mismatch", "The connected account is not the one on the profile.");
 
   if (platform === "instagram") {
-    const ig = await meta.fetchInstagramAccount(accessToken);
-    if (!ig.id || !ig.appScopedId) {
-      throw new MetaConnectError("no_instagram", "Not an Instagram Business or Creator account.");
+    // Instagram comes through Facebook login: the professional accounts linked to the
+    // Pages the person shared. The same choosing rules as Pages below.
+    const accounts = (await meta.fetchInstagramAccounts(accessToken)).filter((a) => a.id && a.username);
+    if (!accounts.length) {
+      throw new MetaConnectError("no_instagram", "No Instagram professional account is linked to a shared Facebook Page.");
     }
-    if (declared.length && !(ig.username && declared.includes(ig.username.toLowerCase()))) throw mismatch();
+    const ig = accounts.find((a) => declared.includes(String(a.username).toLowerCase()));
+    if (!ig && declared.length) throw mismatch();
+    if (!ig && accounts.length > 1) {
+      throw new MetaConnectError("choose_account", "Several accounts found and the profile names none.");
+    }
+    const picked = ig || accounts[0];
     return {
       facebookPageId: null,
-      instagramBusinessAccountId: ig.id,
-      handle: ig.username,
-      followersCount: ig.followersCount,
-      metaUserId: ig.appScopedId,
+      instagramBusinessAccountId: picked.id,
+      handle: picked.username,
+      followersCount: picked.followersCount,
+      metaUserId: await meta.fetchMetaUserId(accessToken),
     };
   }
 

@@ -3,30 +3,35 @@ import { pickMetaAccount } from "./meta-account-picker";
 const page = (id: string, username: string | null = null) => ({
   id, name: `Page ${id}`, username, link: null, followersCount: 10,
 });
-const meta = (pages: any[] = [], ig: any = {}) => ({
+const ig = (id: string, username: string | null, pageId = "p1") => ({ id, pageId, username, followersCount: 500 });
+const meta = (pages: any[] = [], igs: any[] = [ig("178", "User_B")]) => ({
   fetchFacebookPages: jest.fn().mockResolvedValue(pages),
   fetchMetaUserId: jest.fn().mockResolvedValue("9001"),
-  fetchInstagramAccount: jest
-    .fn()
-    .mockResolvedValue({ id: "178", appScopedId: "55", username: "User_B", followersCount: 500, ...ig }),
+  fetchInstagramAccounts: jest.fn().mockResolvedValue(igs),
 });
 
 describe("pickMetaAccount", () => {
   it.each([[["https://www.instagram.com/user_b/"]], [["", null]]])(
-    "connects the signed-in Instagram when the profile names it or names none (%j)",
+    "connects the Instagram linked to a shared Page when the profile names it or names none (%j)",
     async (declared) => {
       const m = meta();
       await expect(pickMetaAccount(m, "instagram", "t", declared)).resolves.toEqual({
-        facebookPageId: null, instagramBusinessAccountId: "178", handle: "User_B", followersCount: 500, metaUserId: "55",
+        facebookPageId: null, instagramBusinessAccountId: "178", handle: "User_B", followersCount: 500, metaUserId: "9001",
       });
       expect(m.fetchFacebookPages).not.toHaveBeenCalled();
     },
   );
 
+  it("picks the profile's Instagram when several Pages have one linked", async () => {
+    const m = meta([], [ig("1", "first", "p1"), ig("2", "user_b", "p2")]);
+    await expect(pickMetaAccount(m, "instagram", "t", ["@User_B"])).resolves.toMatchObject({ instagramBusinessAccountId: "2" });
+  });
+
   it.each([
     ["a different Instagram than the profile's", "instagram", meta(), ["someone_else"], "account_mismatch"],
-    ["an Instagram without a username when the profile names one", "instagram", meta([], { username: null }), ["x"], "account_mismatch"],
-    ["a personal Instagram", "instagram", meta([], { id: "" }), [], "no_instagram"],
+    ["an Instagram without a username", "instagram", meta([], [ig("178", null)]), [], "no_instagram"],
+    ["no Instagram linked to any shared Page", "instagram", meta([], []), [], "no_instagram"],
+    ["several Instagram accounts and none on the profile", "instagram", meta([], [ig("1", "a"), ig("2", "b")]), [], "choose_account"],
     ["no Page shared", "facebook", meta([]), ["some.page"], "no_page"],
     ["a different Page than the profile's", "facebook", meta([page("11111")]), ["other.page"], "account_mismatch"],
     ["several Pages and none on the profile", "facebook", meta([page("11111"), page("22222")]), [], "choose_account"],
@@ -36,7 +41,7 @@ describe("pickMetaAccount", () => {
 
   it("passes a Meta failure on instead of treating it as 'no account'", async () => {
     const m = meta();
-    m.fetchInstagramAccount.mockRejectedValue(new Error("Meta down"));
+    m.fetchInstagramAccounts.mockRejectedValue(new Error("Meta down"));
     await expect(pickMetaAccount(m, "instagram", "t", [])).rejects.toThrow("Meta down");
   });
 

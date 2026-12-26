@@ -146,7 +146,7 @@ export class CreatorInsightsService {
       let followers: number | null = null;
       if (platform === "instagram") {
         if (!conn.instagramBusinessAccountId) return this.markUnavailable(userId, platform, "failed", now);
-        const account = await this.metaOAuthService.fetchInstagramAccount(conn.accessToken);
+        const account = await this.metaOAuthService.fetchInstagramAccount(conn.accessToken, conn.instagramBusinessAccountId);
         followers = account.followersCount;
         raw = await this.metaOAuthService.getInstagramInsights(conn.instagramBusinessAccountId, conn.accessToken, now);
       } else {

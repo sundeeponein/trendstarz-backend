@@ -5,7 +5,7 @@ import { BadRequestException } from "@nestjs/common";
  * date shown on /terms-and-conditions and /privacy-policy. Change these when
  * those pages change, so each account shows exactly what it accepted.
  */
-export const LEGAL_VERSIONS = { terms: "2026-12-18", privacy: "2026-12-23" } as const;
+export const LEGAL_VERSIONS = { terms: "2026-12-18", privacy: "2026-12-26" } as const;
 
 /**
  * Sign-up must carry an explicit "I agree" (DPDP: consent is a clear action),

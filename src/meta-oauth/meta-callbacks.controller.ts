@@ -11,8 +11,8 @@ export const META_DELETION_RECEIPTS = "meta_data_deletions";
 const PUBLIC_API = "https://api.trendstarz.in/api";
 
 /**
- * The two addresses Meta calls (App Dashboard → Instagram → Business login
- * settings, and Facebook Login settings):
+ * The two addresses Meta calls (App Dashboard → Facebook Login for Business → Settings,
+ * and App settings → Basic). Instagram and Facebook Pages share that one login:
  *  - Deauthorize callback:       POST /api/meta/deauthorize
  *  - Data deletion request URL:  POST /api/meta/data-deletion
  * No login guard: Meta signs the request with our app's secret and an unsigned
@@ -29,7 +29,7 @@ export class MetaCallbacksController {
   private async removeMetaPerson(metaUserId: string): Promise<number> {
     const connections = this.connection.collection("social_oauth_connections");
     const rows = await connections
-      // Instagram's docs don't say which of the account's two ids they send.
+      // Both platforms store the person's Facebook id; the Instagram id is an old fallback.
       .find({ $or: [{ metaUserId }, { platform: "instagram", instagramBusinessAccountId: metaUserId }] }, { projection: { userId: 1, platform: 1 } })
       .toArray();
     for (const row of rows as any[]) {

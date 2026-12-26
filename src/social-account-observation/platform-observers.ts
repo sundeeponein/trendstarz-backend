@@ -375,6 +375,7 @@ export class MetaObserver {
     if (!igId) return fail("authorization_required");
     const account = await this.metaOAuthService.fetchInstagramAccount(
       String(connection.accessToken),
+      igId,
     );
     if (account.id !== igId || !account.username) {
       return fail("external_account_not_found");

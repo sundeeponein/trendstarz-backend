@@ -190,18 +190,10 @@ export async function runConfigChecks(connection?: Connection | null): Promise<C
     whatsAppTemplatesCheck(),
     // Incoming WhatsApp events are refused unless their signature matches META_APP_SECRET.
     check("WhatsApp incoming events", ["WHATSAPP_VERIFY_TOKEN", "META_APP_SECRET"], undefined, true),
-    // Switched on by its app id: the other values are shared with Facebook or WhatsApp.
-    process.env.INSTAGRAM_APP_ID
-      ? check(
-          "Instagram connect",
-          ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET", "META_OAUTH_REDIRECT_URI", "SOCIAL_TOKEN_ENCRYPTION_KEY"],
-          // Instagram has no call that tests the app id and secret without a person signing in.
-          socialTokenKeyReady() ? undefined : badTokenKey,
-        )
-      : check("Instagram connect", ["INSTAGRAM_APP_ID"], undefined, true),
     process.env.META_APP_ID
       ? check(
-          "Facebook Page connect",
+          "Instagram and Facebook Page connect",
+          // Both connect through Facebook login on this one app (META_LOGIN_CONFIG_ID picks the permissions).
           ["META_APP_ID", "META_APP_SECRET", "META_OAUTH_REDIRECT_URI", "SOCIAL_TOKEN_ENCRYPTION_KEY"],
           async () => {
             if (!socialTokenKeyReady()) await badTokenKey();
@@ -211,7 +203,7 @@ export async function runConfigChecks(connection?: Connection | null): Promise<C
             });
           },
         )
-      : check("Facebook Page connect", ["META_APP_ID"], undefined, true),
+      : check("Instagram and Facebook Page connect", ["META_APP_ID"], undefined, true),
     check("Frontend link (FRONTEND_URL)", ["FRONTEND_URL"]),
   ]);
 }

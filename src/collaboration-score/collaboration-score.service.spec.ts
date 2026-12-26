@@ -135,6 +135,7 @@ describe("CollaborationScoreService", () => {
       }),
       findOneAndUpdate: jest.fn().mockResolvedValue({}),
       deleteOne: jest.fn().mockResolvedValue({}),
+      exists: jest.fn().mockResolvedValue(null),
     };
     syncStatusModel = {
       findOne: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }),
@@ -150,10 +151,10 @@ describe("CollaborationScoreService", () => {
       exchangeCodeForToken: jest.fn().mockResolvedValue({ accessToken: "short", expiresInSeconds: 3600 }),
       exchangeForLongLivedToken: jest.fn().mockResolvedValue({ accessToken: "long", expiresInSeconds: 5184000 }),
       fetchFacebookPages: jest.fn().mockResolvedValue([]),
-      fetchInstagramAccount: jest
+      fetchInstagramAccounts: jest
         .fn()
-        .mockResolvedValue({ id: "ig-1", appScopedId: "55", username: "creator_handle", followersCount: 1000 }),
-      fetchMetaUserId: jest.fn().mockResolvedValue("9001"),
+        .mockResolvedValue([{ id: "ig-1", pageId: "page-1", username: "creator_handle", followersCount: 1000 }]),
+      fetchMetaUserId: jest.fn().mockResolvedValue("55"),
       revokePermissions: jest.fn().mockResolvedValue(true),
     };
     creatorInsights = { refreshUser: jest.fn().mockResolvedValue(undefined) };
@@ -985,7 +986,7 @@ describe("CollaborationScoreService", () => {
       expect(metaOAuthService.getAuthorizationUrl).toHaveBeenCalledWith(
         "instagram",
         expect.any(String),
-        ["instagram_business_basic", "instagram_business_manage_insights"],
+        ["instagram_basic", "pages_show_list", "pages_read_engagement", "instagram_manage_insights"],
       );
     });
 
@@ -1036,7 +1037,7 @@ describe("CollaborationScoreService", () => {
         }),
         { upsert: true },
       );
-      expect(metaOAuthService.fetchInstagramAccount).toHaveBeenCalledWith("long");
+      expect(metaOAuthService.fetchInstagramAccounts).toHaveBeenCalledWith("long");
       expect(redirectUrl).toContain("/dashboard/trendstarz-score?connected=instagram");
     });
 
@@ -1064,7 +1065,7 @@ describe("CollaborationScoreService", () => {
         }),
         { upsert: true },
       );
-      expect(metaOAuthService.fetchInstagramAccount).not.toHaveBeenCalled();
+      expect(metaOAuthService.fetchInstagramAccounts).not.toHaveBeenCalled();
     });
 
     it("handleOAuthCallback fires one free SYSTEM_CONNECT rescore on a brand-new connection", async () => {
@@ -1152,9 +1153,9 @@ describe("CollaborationScoreService", () => {
         { userId: "507f1f77bcf86cd799439011", role: "influencer", platform: "instagram", purpose: "meta_connect_state" },
         getJwtSecret(),
       );
-      metaOAuthService.fetchInstagramAccount.mockResolvedValueOnce({ id: "", appScopedId: "55", username: null, followersCount: null });
+      metaOAuthService.fetchInstagramAccounts.mockResolvedValueOnce([]);
       await expect(service.handleOAuthCallback("c", state)).rejects.toMatchObject({ code: "no_instagram" });
-      metaOAuthService.fetchInstagramAccount.mockRejectedValue(new Error("Meta down"));
+      metaOAuthService.fetchInstagramAccounts.mockRejectedValue(new Error("Meta down"));
       await expect(service.handleOAuthCallback("c", state)).rejects.toThrow("Meta down");
       expect(connectionModel.findOneAndUpdate).not.toHaveBeenCalled();
       expect(service.connectErrorUrl(state, "no_page")).toContain("/dashboard/trendstarz-score?connectError=no_page");
@@ -1173,6 +1174,19 @@ describe("CollaborationScoreService", () => {
       expect(db.deleteMany).toHaveBeenCalledTimes(3);
       expect(connectionModel.deleteOne).toHaveBeenCalledWith({ _id: "conn-1" });
       expect(result).toEqual({ success: true, metaAccessRemoved: removed });
+    });
+
+    it("disconnecting Facebook keeps the Meta login while Instagram, which needs it, stays connected", async () => {
+      const db = { deleteMany: jest.fn(), updateOne: jest.fn(), updateMany: jest.fn() };
+      connectionModel.db = { collection: jest.fn().mockReturnValue(db) };
+      connectionModel.findOne.mockReturnValue({
+        select: jest.fn().mockResolvedValue({ _id: "conn-2", accessToken: "token-fb" }),
+      });
+      connectionModel.exists.mockResolvedValue({ _id: "conn-ig" });
+      const result = await service.disconnectPlatform("507f1f77bcf86cd799439011", "facebook");
+      expect(metaOAuthService.revokePermissions).not.toHaveBeenCalled();
+      expect(connectionModel.deleteOne).toHaveBeenCalledWith({ _id: "conn-2" });
+      expect(result).toEqual({ success: true, metaAccessRemoved: false });
     });
 
     it("disconnectPlatform is a no-op (still succeeds) when no connection exists", async () => {
