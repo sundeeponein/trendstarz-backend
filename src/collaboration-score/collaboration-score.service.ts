@@ -1,3 +1,4 @@
+import { canonicalPlatformKey, newSocialAccountId } from "../utils/social-account.util";
 import { formatIstDate } from "../utils/ist-date.util";
 import { endOfIstDay } from "../campaigns/campaign-deadlines.util";
 import {
@@ -1360,7 +1361,12 @@ export class CollaborationScoreService {
       { upsert: true },
     );
 
-    if (!existingConnection && !(await this.freeConnectScoreUsed(decoded.userId, decoded.platform))) {
+    // Connected but not on the profile: add it, so the score, insights and profile
+    // all see it without the creator having to save the form. Before the free score.
+    await this.addConnectedPlatformToProfile(decoded, profile, account);
+
+    if (!existingConnection && !(await this.freeConnectScoreUsed
+(decoded.userId, decoded.platform))) {
       // Best-effort — a failed free rescore must never break the OAuth
       // redirect the creator is mid-flow on. They'll still pick this up via
       // Sync/Re-analyze on their next visit either way.
@@ -1376,6 +1382,54 @@ export class CollaborationScoreService {
 
     const returnPath = this.connectReturnPath(decoded.role);
     return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${returnPath}?connected=${decoded.platform}`;
+  }
+
+  /**
+   * Adds a just-connected Instagram/Facebook to profile.socialMedia when the profile
+   * doesn't list it. Only ever adds: an existing entry is never changed. The filter
+   * keeps two connects at once from adding it twice. Tier is left for the creator
+   * (the profile form suggests one from these followers).
+   */
+  private async addConnectedPlatformToProfile(
+    decoded: { userId: string; role: string; platform: "instagram" | "facebook" },
+    profile: any,
+    account: { profileHandle: string | null; followersCount: number | null },
+  ): Promise<void> {
+    const label = decoded.platform === "instagram" ? "Instagram" : "Facebook";
+    const listed = (Array.isArray(profile?.socialMedia) ? profile.socialMedia : []).some(
+      (e: any) => String(e?.platform || "").trim().toLowerCase() === decoded.platform,
+    );
+    if (!profile || listed || !account.profileHandle) return;
+    const socialAccountId = newSocialAccountId();
+    try {
+      await this.modelForUserType(this.paymentUserType(decoded.role)).updateOne(
+        { _id: decoded.userId, "socialMedia.platform": { $not: new RegExp(`^\\s*${label}\\s*$`, "i") } },
+        {
+          $push: {
+            socialMedia: {
+              socialAccountId,
+              platformKey: canonicalPlatformKey(label),
+              platform: label,
+              handle: account.profileHandle,
+              followersCount: account.followersCount ?? undefined,
+              contentTypes: [],
+            },
+            socialMediaEditLog: {
+              socialAccountId,
+              platform: label,
+              oldHandle: "",
+              newHandle: account.profileHandle,
+              changedBy: "system:meta-connect",
+              changedByName: "Connected through Meta",
+              changedAt: new Date(),
+            },
+          },
+        },
+      );
+    } catch (err: any) {
+      // Best-effort: the connection itself is saved; the creator can still add it on the form.
+      this.logger.warn(`Could not add connected ${label} to profile ${decoded.userId}: ${err?.message || err}`);
+    }
   }
 
   /** Where a failed or cancelled connect goes back to: the score page, which shows why. */

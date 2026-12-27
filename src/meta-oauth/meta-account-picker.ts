@@ -35,6 +35,8 @@ export interface PickedMetaAccount {
   facebookPageId: string | null;
   instagramBusinessAccountId: string | null;
   handle: string | null;
+  /** What to put on the profile if the platform isn't listed there: Instagram username, Page username or id. */
+  profileHandle: string | null;
   followersCount: number | null;
   /** The person's id for our app, which Meta names when they remove us or ask for deletion. */
   metaUserId: string;
@@ -77,6 +79,7 @@ export async function pickMetaAccount(
       facebookPageId: null,
       instagramBusinessAccountId: picked.id,
       handle: picked.username,
+      profileHandle: picked.username,
       followersCount: picked.followersCount,
       metaUserId: await meta.fetchMetaUserId(accessToken),
     };
@@ -96,6 +99,7 @@ export async function pickMetaAccount(
     facebookPageId: page.id,
     instagramBusinessAccountId: null,
     handle: page.name || page.username,
+    profileHandle: page.username || page.id,
     followersCount: page.followersCount,
     metaUserId: await meta.fetchMetaUserId(accessToken),
   };

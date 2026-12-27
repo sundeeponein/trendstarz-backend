@@ -16,7 +16,7 @@ describe("pickMetaAccount", () => {
     async (declared) => {
       const m = meta();
       await expect(pickMetaAccount(m, "instagram", "t", declared)).resolves.toEqual({
-        facebookPageId: null, instagramBusinessAccountId: "178", handle: "User_B", followersCount: 500, metaUserId: "9001",
+        facebookPageId: null, instagramBusinessAccountId: "178", handle: "User_B", profileHandle: "User_B", followersCount: 500, metaUserId: "9001",
       });
       expect(m.fetchFacebookPages).not.toHaveBeenCalled();
     },

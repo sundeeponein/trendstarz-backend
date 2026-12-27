@@ -1066,7 +1066,37 @@ describe("CollaborationScoreService", () => {
         { upsert: true },
       );
       expect(metaOAuthService.fetchInstagramAccounts).not.toHaveBeenCalled();
+      // Not on the profile: added there (Page username, else its id), only if still missing.
+      expect(influencerModel.updateOne).toHaveBeenCalledWith(
+        { _id: "507f1f77bcf86cd799439011", "socialMedia.platform": { $not: expect.any(RegExp) } },
+        {
+          $push: {
+            socialMedia: expect.objectContaining({ platform: "Facebook", platformKey: "facebook", handle: "page-1", followersCount: 250 }),
+            socialMediaEditLog: expect.objectContaining({ platform: "Facebook", newHandle: "page-1", changedBy: "system:meta-connect" }),
+          },
+        },
+      );
     });
+
+    it("handleOAuthCallback leaves a platform the profile already lists alone", async () => {
+      influencerModel.findById.mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ ...fakeProfile, socialMedia: [{ platform: "Facebook", handle: "page-1" }] }),
+      });
+      metaOAuthService.fetchFacebookPages.mockResolvedValue([{ id: "page-1", name: "Creator Page", followersCount: 250 }]);
+      const jwt = require("jsonwebtoken");
+      const { getJwtSecret } = require("../auth/jwt-secret");
+      const signedState = jwt.sign(
+        { userId: "507f1f77bcf86cd799439011", role: "influencer", platform: "facebook", purpose: "meta_connect_state" },
+        getJwtSecret(),
+        { expiresIn: "10m" },
+      );
+      await service.handleOAuthCallback("auth-code", signedState);
+      expect(influencerModel.updateOne).not.toHaveBeenCalledWith(
+        expect.objectContaining({ "socialMedia.platform": expect.anything() }),
+        expect.anything(),
+      );
+    });
+
 
     it("handleOAuthCallback fires one free SYSTEM_CONNECT rescore on a brand-new connection", async () => {
       connectionModel.findOne.mockReturnValue({
