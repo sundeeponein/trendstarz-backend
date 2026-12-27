@@ -14,7 +14,12 @@ import * as jwt from "jsonwebtoken";
 import { getJwtSecret } from "../auth/jwt-secret";
 import { RazorpayService } from "../payment/razorpay.service";
 import { MetaOAuthService } from "../meta-oauth/meta-oauth.service";
-import { MetaConnectError, MetaConnectErrorCode, pickMetaAccount } from "../meta-oauth/meta-account-picker";
+import {
+  MetaConnectError,
+  MetaConnectErrorCode,
+  MetaConnectErrorDetails,
+  pickMetaAccount,
+} from "../meta-oauth/meta-account-picker";
 import { purgeMetaPlatformData } from "../meta-oauth/meta-data-purge";
 import { ProfileVerificationService } from "../profile-verification/profile-verification.service";
 import { CollaborationScoreRulesService } from "./collaboration-score-rules.service";
@@ -1374,7 +1379,7 @@ export class CollaborationScoreService {
   }
 
   /** Where a failed or cancelled connect goes back to: the score page, which shows why. */
-  connectErrorUrl(state: unknown, code: MetaConnectErrorCode): string {
+  connectErrorUrl(state: unknown, code: MetaConnectErrorCode, details: MetaConnectErrorDetails = {}): string {
     let path = "/";
     try {
       const decoded: any = jwt.verify(String(state || ""), getJwtSecret(), { ignoreExpiration: true });
@@ -1382,7 +1387,10 @@ export class CollaborationScoreService {
     } catch {
       // Not our state: the homepage.
     }
-    return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${path}?connectError=${code}`;
+    const params = new URLSearchParams({ connectError: code });
+    if (details.found?.length) params.set("found", details.found.join(","));
+    if (details.expected) params.set("expected", details.expected);
+    return `${process.env.FRONTEND_URL || "https://trendstarz.in"}${path}?${params.toString()}`;
   }
 
   /** True once this account has had its free score for connecting this platform. */

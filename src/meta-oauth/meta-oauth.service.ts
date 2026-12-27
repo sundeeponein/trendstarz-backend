@@ -192,13 +192,15 @@ export class MetaOAuthService {
     accessToken: string,
   ): Promise<{ followersCount: number; posts: Array<{ likes: number; comments: number; createdAt: Date }> } | null> {
     try {
+      // A Page's own posts need the Page's token: the person's token is refused (code 190).
+      const pageToken = await this.fetchPageToken(pageId, accessToken);
       const [pageResp, postsResp] = await Promise.all([
         axios.get(`${GRAPH_API_BASE}/${pageId}`, {
-          params: { ...this.tokenParams("facebook", accessToken), fields: "followers_count" },
+          params: { ...this.pageTokenParams(pageToken), fields: "followers_count" },
         }),
         axios.get(`${GRAPH_API_BASE}/${pageId}/posts`, {
           params: {
-            ...this.tokenParams("facebook", accessToken),
+            ...this.pageTokenParams(pageToken),
             fields: "likes.summary(true),comments.summary(true),created_time",
             limit: 20,
           },
@@ -214,7 +216,7 @@ export class MetaOAuthService {
         })),
       };
     } catch (err: any) {
-      this.logger.warn(`Failed to fetch Facebook page stats for ${pageId}: ${err?.message || err}`);
+      this.logger.warn(`Failed to fetch Facebook page stats for ${pageId}: ${toMetaGraphError(err).message}`);
       return null;
     }
   }
@@ -376,11 +378,7 @@ export class MetaOAuthService {
     let pageToken: string;
     let page: any;
     try {
-      const tokenResp = await axios.get(`${GRAPH_API_BASE}/${pageId}`, {
-        params: { ...this.tokenParams("facebook", accessToken), fields: "access_token" },
-      });
-      pageToken = String(tokenResp.data?.access_token || "");
-      if (!pageToken) throw new Error("no Page token");
+      pageToken = await this.fetchPageToken(pageId, accessToken);
       page = await axios.get(`${GRAPH_API_BASE}/${pageId}/insights`, {
         params: { ...this.pageTokenParams(pageToken), metric: "page_total_media_view_unique,page_media_view", period: "days_28" },
       });
@@ -418,6 +416,16 @@ export class MetaOAuthService {
       views30d: latest.page_media_view ?? null,
       posts,
     };
+  }
+
+  /** The Page's own token, from the person's token (needs pages_show_list and a Page they manage). */
+  private async fetchPageToken(pageId: string, userToken: string): Promise<string> {
+    const resp = await axios.get(`${GRAPH_API_BASE}/${pageId}`, {
+      params: { ...this.tokenParams("facebook", userToken), fields: "access_token" },
+    });
+    const token = String(resp.data?.access_token || "");
+    if (!token) throw new Error("no Page token");
+    return token;
   }
 
   /** A Page token with its own proof (the proof is always for the token sent). */

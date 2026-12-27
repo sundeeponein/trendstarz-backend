@@ -143,6 +143,24 @@ describe("MetaOAuthService", () => {
     mockedAxios.get.mockReset();
   });
 
+  it("reads a Facebook Page's followers and posts for the score with the Page's own token", async () => {
+    mockedAxios.get.mockImplementation(async (url: string, cfg: any) => {
+      if (url.endsWith("/pg1") && cfg.params.fields === "access_token") return { data: { access_token: "page-tok" } };
+      if (url.endsWith("/pg1")) return { data: { followers_count: 448 } };
+      if (url.endsWith("/pg1/posts")) {
+        return { data: { data: [{ likes: { summary: { total_count: 12 } }, comments: { summary: { total_count: 3 } }, created_time: "2026-12-20T00:00:00+0000" }] } };
+      }
+      throw new Error("unexpected " + url);
+    });
+    const stats = await service.getFacebookPageStats("pg1", sealSocialToken("user-tok"));
+    expect(stats).toMatchObject({ followersCount: 448, posts: [{ likes: 12, comments: 3 }] });
+    for (const suffix of ["/pg1/posts"]) {
+      const call = mockedAxios.get.mock.calls.find((c: any) => String(c[0]).endsWith(suffix)) as any;
+      expect(call[1].params).toMatchObject({ access_token: "page-tok", appsecret_proof: appSecretProof("page-tok", "app-secret") });
+    }
+    mockedAxios.get.mockReset();
+  });
+
   it("reads Facebook Page insights with the Page's own token and proof", async () => {
     mockedAxios.get.mockImplementation(async (url: string, cfg: any) => {
       if (url.endsWith("/pg1") && cfg.params.fields === "access_token") return { data: { access_token: "page-tok" } };

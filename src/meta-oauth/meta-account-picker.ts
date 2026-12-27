@@ -15,10 +15,17 @@ export type MetaConnectErrorCode =
   | "choose_account"
   | "failed";
 
+/** Handles named back to the creator so a mismatch says which account we found. */
+export interface MetaConnectErrorDetails {
+  found?: string[];
+  expected?: string;
+}
+
 export class MetaConnectError extends BadRequestException {
   constructor(
     readonly code: MetaConnectErrorCode,
     message: string,
+    readonly details: MetaConnectErrorDetails = {},
   ) {
     super(message);
   }
@@ -47,8 +54,11 @@ export async function pickMetaAccount(
 ): Promise<PickedMetaAccount> {
   const normalize = platform === "instagram" ? normalizeInstagramHandle : normalizeFacebookPageRef;
   const declared = declaredHandles.map((h) => normalize(h)).filter((h): h is string => !!h);
-  const mismatch = () =>
-    new MetaConnectError("account_mismatch", "The connected account is not the one on the profile.");
+  const mismatch = (found: Array<string | null | undefined>) =>
+    new MetaConnectError("account_mismatch", "The connected account is not the one on the profile.", {
+      found: found.filter((h): h is string => !!h).slice(0, 3),
+      expected: declared[0],
+    });
 
   if (platform === "instagram") {
     // Instagram comes through Facebook login: the professional accounts linked to the
@@ -58,7 +68,7 @@ export async function pickMetaAccount(
       throw new MetaConnectError("no_instagram", "No Instagram professional account is linked to a shared Facebook Page.");
     }
     const ig = accounts.find((a) => declared.includes(String(a.username).toLowerCase()));
-    if (!ig && declared.length) throw mismatch();
+    if (!ig && declared.length) throw mismatch(accounts.map((a) => a.username));
     if (!ig && accounts.length > 1) {
       throw new MetaConnectError("choose_account", "Several accounts found and the profile names none.");
     }
@@ -77,7 +87,7 @@ export async function pickMetaAccount(
   const match = pages.find(
     (p) => declared.includes(p.id) || (!!p.username && declared.includes(p.username.toLowerCase())),
   );
-  if (!match && declared.length) throw mismatch();
+  if (!match && declared.length) throw mismatch(pages.map((p) => p.username || p.name));
   if (!match && pages.length > 1) {
     throw new MetaConnectError("choose_account", "Several accounts found and the profile names none.");
   }

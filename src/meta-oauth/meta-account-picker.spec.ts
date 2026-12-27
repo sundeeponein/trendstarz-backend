@@ -51,4 +51,13 @@ describe("pickMetaAccount", () => {
       facebookPageId: "22222", metaUserId: "9001",
     });
   });
+  it("names the accounts it found and the one on the profile when they differ", async () => {
+    await expect(pickMetaAccount(meta(), "instagram", "t", ["@someone_else"])).rejects.toMatchObject({
+      code: "account_mismatch", details: { found: ["User_B"], expected: "someone_else" },
+    });
+    const m = meta([page("11111", "One.Page"), page("22222")]);
+    await expect(pickMetaAccount(m, "facebook", "t", ["other.page"])).rejects.toMatchObject({
+      details: { found: ["One.Page", "Page 22222"], expected: "other.page" },
+    });
+  });
 });

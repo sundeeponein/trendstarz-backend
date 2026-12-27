@@ -147,7 +147,9 @@ export class CollaborationScoreController {
     } catch (err: any) {
       this.logger.warn(`Meta connect failed: ${err?.message || err}`);
       return res.redirect(
-        this.service.connectErrorUrl(state, err instanceof MetaConnectError ? err.code : "failed"),
+        err instanceof MetaConnectError
+          ? this.service.connectErrorUrl(state, err.code, err.details)
+          : this.service.connectErrorUrl(state, "failed"),
       );
     }
   }

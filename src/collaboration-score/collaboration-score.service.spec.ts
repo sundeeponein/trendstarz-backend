@@ -1160,6 +1160,9 @@ describe("CollaborationScoreService", () => {
       expect(connectionModel.findOneAndUpdate).not.toHaveBeenCalled();
       expect(service.connectErrorUrl(state, "no_page")).toContain("/dashboard/trendstarz-score?connectError=no_page");
       expect(service.connectErrorUrl("junk", "failed")).toMatch(/\/\?connectError=failed$/);
+      expect(service.connectErrorUrl(state, "account_mismatch", { found: ["dear chef"], expected: "dearchef" })).toContain(
+        "?connectError=account_mismatch&found=dear+chef&expected=dearchef",
+      );
     });
 
     it.each([true, false])("disconnect removes what we read and the connection, and says if Meta removed us (%s)", async (removed) => {
