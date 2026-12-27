@@ -473,6 +473,7 @@ export class CollaborationScoreService {
         strengths: scores.strengths,
         improvements: scores.improvements,
         recommendations: scores.recommendations,
+        nextSteps: scores.nextSteps,
         status: "completed",
         triggeredBy: trigger,
         isPaid: !!opts.isPaid,

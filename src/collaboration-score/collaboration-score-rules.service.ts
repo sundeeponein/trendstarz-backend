@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { ratesForFollowers } from "./rate-suggestion.util";
 import { followerEngagement } from "./follower-engagement.util";
 import { CollectedPlatformData } from "./collectors/collector.interface";
+import { buildNextSteps, NextStep, PROFILE_PHOTO_ISSUE_CODES } from "./next-steps.util";
 
 export type CollaborationScoreUserType = "Influencer" | "Brand" | "Photographer";
 
@@ -71,15 +72,10 @@ export interface ComputedScores {
   strengths: string[];
   improvements: string[];
   recommendations: string[];
+  /** Per part: what to do to raise it (owner-only; fixed rules). */
+  nextSteps: NextStep[];
 }
 
-const PROFILE_PHOTO_ISSUE_CODES = new Set([
-  "PROFILE_PHOTO_MISSING",
-  "PROFILE_PHOTO_SCREENSHOT",
-  "PROFILE_PHOTO_LOW_QUALITY",
-  "PROFILE_PHOTO_BLURRY",
-  "PROFILE_PHOTO_QUALITY",
-]);
 
 // Pricing suggestion: per follower tier, from rate-suggestion.util (Starter ₹100 /
 // Nano ₹300 set 2026-11-15). PHASE C TODO: admin-configurable marketplace-rate
@@ -191,6 +187,13 @@ export class CollaborationScoreRulesService {
       strengths,
       improvements,
       recommendations,
+      nextSteps: buildNextSteps(input, {
+        profileCompletenessScore,
+        contentQualityScore,
+        postingConsistencyScore,
+        professionalBrandingScore,
+        campaignReadinessScore,
+      }),
     };
   }
 

@@ -72,3 +72,10 @@ function median(values: number[]): number {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
+
+/** The engagement rate (as a percent) that scores 80 on this platform; null where engagement is rated on views. */
+export function engagementTargetPercent(platform: string): number | null {
+  const bands = (BANDS as Record<string, ReadonlyArray<readonly [number, number]>>)[platform];
+  const band = bands?.find(([, score]) => score === 80);
+  return band ? Number((band[0] * 100).toFixed(2)) : null;
+}

@@ -148,7 +148,7 @@ describe("MetaOAuthService", () => {
       if (url.endsWith("/pg1") && cfg.params.fields === "access_token") return { data: { access_token: "page-tok" } };
       if (url.endsWith("/pg1")) return { data: { followers_count: 448 } };
       if (url.endsWith("/pg1/posts")) {
-        return { data: { data: [{ likes: { summary: { total_count: 12 } }, comments: { summary: { total_count: 3 } }, created_time: "2026-12-20T00:00:00+0000" }] } };
+        return { data: { data: [{ reactions: { summary: { total_count: 12 } }, likes: { summary: { total_count: 0 } }, comments: { summary: { total_count: 3 } }, created_time: "2026-12-20T00:00:00+0000" }] } };
       }
       throw new Error("unexpected " + url);
     });
@@ -158,6 +158,18 @@ describe("MetaOAuthService", () => {
       const call = mockedAxios.get.mock.calls.find((c: any) => String(c[0]).endsWith(suffix)) as any;
       expect(call[1].params).toMatchObject({ access_token: "page-tok", appsecret_proof: appSecretProof("page-tok", "app-secret") });
     }
+    mockedAxios.get.mockReset();
+  });
+
+  it("still reads Facebook posts by likes when Meta refuses the reactions field", async () => {
+    mockedAxios.get.mockImplementation(async (url: string, cfg: any) => {
+      if (url.endsWith("/pg1") && cfg.params.fields === "access_token") return { data: { access_token: "page-tok" } };
+      if (url.endsWith("/pg1")) return { data: { followers_count: 448 } };
+      if (url.endsWith("/pg1/posts") && String(cfg.params.fields).includes("reactions")) throw new Error("(#100) reactions not allowed");
+      if (url.endsWith("/pg1/posts")) return { data: { data: [{ likes: { summary: { total_count: 7 } }, comments: { summary: { total_count: 1 } }, created_time: "2026-12-20T00:00:00+0000" }] } };
+      throw new Error("unexpected " + url);
+    });
+    await expect(service.getFacebookPageStats("pg1", sealSocialToken("user-tok"))).resolves.toMatchObject({ posts: [{ likes: 7, comments: 1 }] });
     mockedAxios.get.mockReset();
   });
 

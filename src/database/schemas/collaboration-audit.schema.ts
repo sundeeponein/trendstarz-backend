@@ -166,6 +166,11 @@ export const CollaborationAuditSchema = new Schema(
     strengths: { type: [String], default: [] },
     improvements: { type: [String], default: [] },
     recommendations: { type: [String], default: [] },
+    // Owner-only (not in BRAND_SAFE_FIELDS): per part, what to do to raise it. Fixed rules.
+    nextSteps: {
+      type: [{ _id: false, part: { type: String }, actions: { type: [String], default: [] } }],
+      default: [],
+    },
 
     status: { type: String, enum: COLLABORATION_AUDIT_STATUSES, default: "completed", index: true },
     failureReason: { type: String, default: "" },

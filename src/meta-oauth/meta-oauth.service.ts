@@ -198,19 +198,17 @@ export class MetaOAuthService {
         axios.get(`${GRAPH_API_BASE}/${pageId}`, {
           params: { ...this.pageTokenParams(pageToken), fields: "followers_count" },
         }),
-        axios.get(`${GRAPH_API_BASE}/${pageId}/posts`, {
-          params: {
-            ...this.pageTokenParams(pageToken),
-            fields: "likes.summary(true),comments.summary(true),created_time",
-            limit: 20,
-          },
-        }),
+        // Reactions (like, love, haha…) are how Pages count engagement now; likes alone can read 0.
+        // If Meta refuses the reactions field, read the posts as before rather than lose them.
+        this.getPagePosts(pageId, pageToken, "reactions.summary(total_count),likes.summary(true),comments.summary(true),created_time").catch(
+          () => this.getPagePosts(pageId, pageToken, "likes.summary(true),comments.summary(true),created_time"),
+        ),
       ]);
       const posts: any[] = postsResp.data?.data || [];
       return {
         followersCount: Number(pageResp.data?.followers_count || 0),
         posts: posts.map((p) => ({
-          likes: Number(p.likes?.summary?.total_count || 0),
+          likes: Math.max(Number(p.reactions?.summary?.total_count || 0), Number(p.likes?.summary?.total_count || 0)),
           comments: Number(p.comments?.summary?.total_count || 0),
           createdAt: new Date(p.created_time || Date.now()),
         })),
@@ -416,6 +414,12 @@ export class MetaOAuthService {
       views30d: latest.page_media_view ?? null,
       posts,
     };
+  }
+
+  private getPagePosts(pageId: string, pageToken: string, fields: string) {
+    return axios.get(`${GRAPH_API_BASE}/${pageId}/posts`, {
+      params: { ...this.pageTokenParams(pageToken), fields, limit: 20 },
+    });
   }
 
   /** The Page's own token, from the person's token (needs pages_show_list and a Page they manage). */
