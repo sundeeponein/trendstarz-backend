@@ -46,6 +46,18 @@ describe("WhatsApp template switches", () => {
       expect(t.body).not.toMatch(/₹|offer|discount|% off/i);
     }
   });
+
+  it("no body starts or ends with a {{n}} variable (Meta refuses those); all end with the team sign-off", () => {
+    const bodies = [
+      ...NEW_WHATSAPP_TEMPLATES.map((t) => t.body),
+      whatsAppTemplateText("campaign_invite_accepted_owner", ["A", "B", "C", "D"]),
+    ];
+    for (const body of bodies) {
+      expect(body).not.toMatch(/^\{\{\d+\}\}/);
+      expect(body).not.toMatch(/\{\{\d+\}\}\s*$/);
+      expect(body.endsWith("\n\n– Team TrendStarz")).toBe(true);
+    }
+  });
 });
 
 describe("manual WhatsApp text matches the automatic template", () => {
@@ -139,7 +151,7 @@ describe("campaign_product_shipped (manual button = automatic message)", () => {
     expect(text).toContain("Courier: BlueDart");
     expect(text).toContain("Tracking ID: AWB123");
     expect(text).toContain("Track: Use the tracking ID on the courier's website");
-    expect(text).toMatch(/tap "I received the product" here: https:\/\/trendstarz\.in\/influencer-dashboard\?invite=1$/);
+    expect(text).toMatch(/tap "I received the product" here: https:\/\/trendstarz\.in\/influencer-dashboard\?invite=1\n\n– Team TrendStarz$/);
     expect(text).not.toMatch(/days to post|\{\{\d+\}\}/);
   });
 });

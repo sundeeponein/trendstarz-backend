@@ -12,6 +12,9 @@
  * switches (ENABLE_CAMPAIGN_WHATSAPP / credentials) while WHATSAPP_TEMPLATES is
  * unset; once it is set, it controls every template.
  *
+ * Every body ends with the line "– Team TrendStarz": Meta refuses a body that
+ * ends (or starts) with a {{n}} variable, and most of ours end with a link.
+ *
  * Keep the text purely informational — no prices, offers or discounts — or Meta
  * re-categorises it as Marketing (higher cost, needs opt-in).
  */
@@ -42,7 +45,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     ],
     trigger: "When a host sends a campaign invite on a live campaign (once per invite).",
     body:
-      "Hi {{1}}, you have a new campaign invite from {{2}} ({{3}}) for \"{{4}}\".\n\n📍 Location: {{5}}\n📅 Respond Before: {{6}}\n\nThis is a TrendStarZ campaign invitation, not an Instagram native Collab post invitation.\n\nView the brief and respond here: {{7}}",
+      "Hi {{1}}, you have a new campaign invite from {{2}} ({{3}}) for \"{{4}}\".\n\n📍 Location: {{5}}\n📅 Respond Before: {{6}}\n\nThis is a TrendStarZ campaign invitation, not an Instagram native Collab post invitation.\n\nView the brief and respond here: {{7}}\n\n– Team TrendStarz",
   },
   {
     name: "welcome_user",
@@ -50,7 +53,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["display name", "dashboard link"],
     trigger: "Once, within ~15 minutes of a new account being created (any role).",
     body:
-      "Hi {{1}}, welcome to TrendStarz! 👋\n\nYour account is ready. Complete your profile so brands and creators can find you: {{2}}\n\nYou'll get important updates about your account and campaigns on this number.",
+      "Hi {{1}}, welcome to TrendStarz! 👋\n\nYour account is ready. Complete your profile so brands and creators can find you: {{2}}\n\nYou'll get important updates about your account and campaigns on this number.\n\n– Team TrendStarz",
   },
   {
     name: "premium_activated",
@@ -58,7 +61,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["display name", "plan name", "valid until date", "dashboard link"],
     trigger: "When Premium starts: Razorpay payment confirmed, admin approves a UPI/QR payment, or admin grants Premium.",
     body:
-      "Hi {{1}}, your {{2}} is now active ✅\n\nValid until: {{3}}\n\nOpen your dashboard: {{4}}",
+      "Hi {{1}}, your {{2}} is now active ✅\n\nValid until: {{3}}\n\nOpen your dashboard: {{4}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_payment_received_host",
@@ -66,7 +69,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["host name", "campaign title", "creator name", "campaigns link"],
     trigger: "When TrendStarz confirms the host's payment for an accepted creator (UTR verified by admin or Razorpay confirmed).",
     body:
-      "Hi {{1}}, we have received your payment for \"{{2}}\" ✅\n\n{{3}} can now start working on the campaign. Track progress here: {{4}}",
+      "Hi {{1}}, we have received your payment for \"{{2}}\" ✅\n\n{{3}} can now start working on the campaign. Track progress here: {{4}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_start_posting",
@@ -74,7 +77,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["creator name", "campaign title", "dashboard link"],
     trigger: "Same moment as campaign_payment_received_host, to the creator.",
     body:
-      "Hi {{1}}, payment for \"{{2}}\" is confirmed ✅\n\nYou can start creating and posting your content now. Details: {{3}}",
+      "Hi {{1}}, payment for \"{{2}}\" is confirmed ✅\n\nYou can start creating and posting your content now. Details: {{3}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_product_shipped",
@@ -89,7 +92,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     ],
     trigger: "When the host first marks a product campaign shipped (courier + tracking ID + shipped date saved).",
     body:
-      "Hi {{1}}, your product for \"{{2}}\" has been shipped 📦\n\nCourier: {{3}}\nTracking ID: {{4}}\nTrack: {{5}}\n\nWhen it arrives, tap \"I received the product\" here: {{6}}",
+      "Hi {{1}}, your product for \"{{2}}\" has been shipped 📦\n\nCourier: {{3}}\nTracking ID: {{4}}\nTrack: {{5}}\n\nWhen it arrives, tap \"I received the product\" here: {{6}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_post_approved",
@@ -97,7 +100,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["creator name", "campaign title", "dashboard link"],
     trigger: "When the host approves the creator's submitted post.",
     body:
-      "Hi {{1}}, your post for \"{{2}}\" was approved 🎉\n\nYour payout is now being processed. Details: {{3}}",
+      "Hi {{1}}, your post for \"{{2}}\" was approved 🎉\n\nYour payout is now being processed. Details: {{3}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_changes_requested",
@@ -105,7 +108,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["creator name", "campaign title", "reason", "dashboard link"],
     trigger: "When the host disputes a submission the first time (creator can fix and resubmit within 12 hours).",
     body:
-      "Hi {{1}}, the host asked for changes to your post for \"{{2}}\".\n\nReason: {{3}}\n\nPlease review and resubmit within 12 hours: {{4}}",
+      "Hi {{1}}, the host asked for changes to your post for \"{{2}}\".\n\nReason: {{3}}\n\nPlease review and resubmit within 12 hours: {{4}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_submission_under_review",
@@ -113,7 +116,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     params: ["creator name", "campaign title", "dashboard link"],
     trigger: "When the host rejects the resubmission — it goes to TrendStarz review and the payout is on hold.",
     body:
-      "Hi {{1}}, the host did not accept your resubmitted post for \"{{2}}\".\n\nThe TrendStarz team will review it and update you. Details: {{3}}",
+      "Hi {{1}}, the host did not accept your resubmitted post for \"{{2}}\".\n\nThe TrendStarz team will review it and update you. Details: {{3}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_payout_sent",
@@ -123,7 +126,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
       "When the creator's payout is marked paid — admin Mark paid, a RazorpayX payout confirmed, or the automatic payout. Once per invite; the admin's manual Payment message uses the same text and counts as the same send.",
     // A payment receipt for money already earned — transactional, so Utility (not a price or offer).
     body:
-      "Hi {{1}}, your payment of {{2}} for \"{{3}}\" has been sent to your UPI ID.\n\nReference: {{4}}\n\nThank you for collaborating with TrendStarz! Details: {{5}}",
+      "Hi {{1}}, your payment of {{2}} for \"{{3}}\" has been sent to your UPI ID.\n\nReference: {{4}}\n\nThank you for collaborating with TrendStarz! Details: {{5}}\n\n– Team TrendStarz",
   },
   {
     name: "campaign_completed_host",
@@ -132,7 +135,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     trigger:
       "When a creator's part of a campaign is completed — post approved (by the host, automatically after 24 hours, or by TrendStarz), a location visit checked in, or a dispute released to the creator. Once per invite.",
     body:
-      "Hi {{1}}, your campaign \"{{2}}\" with {{3}} is complete.\n\nLeave a review for the creator: {{4}}",
+      "Hi {{1}}, your campaign \"{{2}}\" with {{3}} is complete.\n\nLeave a review for the creator: {{4}}\n\n– Team TrendStarz",
   },
 ];
 
@@ -142,7 +145,7 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
  */
 const LEGACY_TEMPLATE_BODIES: Record<string, string> = {
   campaign_invite_accepted_owner:
-    "Hi {{1}}, {{2}} accepted your invite for \"{{3}}\".\n\nNext step: confirm the creator (complete the payment if it is a paid campaign) so they can start: {{4}}",
+    "Hi {{1}}, {{2}} accepted your invite for \"{{3}}\".\n\nNext step: confirm the creator (complete the payment if it is a paid campaign) so they can start: {{4}}\n\n– Team TrendStarz",
 };
 
 /**

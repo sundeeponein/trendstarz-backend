@@ -367,6 +367,8 @@ export interface HostEventFields {
  *
  *   Next step: confirm the creator (complete the payment if it is a paid
  *   campaign) so they can start: {{4}}
+ *
+ *   – Team TrendStarz
  */
 export function inviteAcceptedOwnerTemplateParams(
   fields: HostEventFields,

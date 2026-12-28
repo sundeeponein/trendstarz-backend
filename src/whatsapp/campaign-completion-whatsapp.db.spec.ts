@@ -166,7 +166,7 @@ describe("end-of-campaign WhatsApp: payout sent + campaign completed (real Mongo
       bodyParams: ["Glow Co", "Diwali Glow", "Priya", "https://trendstarz.in/campaigns"],
     });
     expect(whatsAppTemplateText(template.name, template.bodyParams)).toBe(
-      'Hi Glow Co, your campaign "Diwali Glow" with Priya is complete.\n\nLeave a review for the creator: https://trendstarz.in/campaigns',
+      'Hi Glow Co, your campaign "Diwali Glow" with Priya is complete.\n\nLeave a review for the creator: https://trendstarz.in/campaigns\n\n– Team TrendStarz',
     );
   });
 
