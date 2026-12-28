@@ -14,6 +14,10 @@
  * nightly job also clears them). Disconnected Meta entries (handle cleared by
  * meta-data-purge) and platforms with nothing to show are left out.
  *
+ * With liveMeta (the creator's current Instagram/Facebook connections), Meta
+ * labels follow the connection instead of the stored score: they appear as
+ * soon as someone connects and go when they disconnect.
+ *
  * ownershipVerified: Meta login proves ownership by itself; for the others it
  * comes from an admin ownership check (social-account-verification).
  */
@@ -29,14 +33,24 @@ export interface PlatformSource {
 }
 
 const META_PLATFORMS = new Set(["Instagram", "Facebook"]);
+
+/** A live Instagram/Facebook connection: its label follows the connection, not the score. */
+export interface LiveMetaConnection {
+  platform: "Instagram" | "Facebook";
+  followers: number | null;
+  checkedAt: Date | null;
+}
 const YOUTUBE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function platformSources(
   audit: any,
   now: Date = new Date(),
   ownershipVerified: Set<string> = new Set(),
+  liveMeta?: LiveMetaConnection[],
 ): PlatformSource[] {
   const out: PlatformSource[] = [];
+  const useLive = Array.isArray(liveMeta);
+  const liveSet = new Set((liveMeta || []).map((c) => c.platform as string));
   for (const p of audit?.platformsCollected || []) {
     const platform = String(p?.platform || "");
     if (!platform) continue;
@@ -45,15 +59,21 @@ export function platformSources(
     const followers = Number.isFinite(rawFollowers) && p?.followers != null && rawFollowers >= 0 ? rawFollowers : null;
     if (p?.method === "API") {
       if (META_PLATFORMS.has(platform)) {
+        if (useLive) continue; // the live connection decides (added below); none means disconnected
         if (!p?.handle) continue; // disconnected: its data was deleted
         out.push({ platform, source: "connected", followers, checkedAt, ownershipVerified: true });
       } else {
         const fresh = !!checkedAt && now.getTime() - checkedAt.getTime() <= YOUTUBE_MAX_AGE_MS;
         out.push({ platform, source: "public", followers: fresh ? followers : null, checkedAt, ownershipVerified: ownershipVerified.has(platform) });
       }
+    } else if (liveSet.has(platform)) {
+      continue; // typed-in figures give way to the live connection (added below)
     } else if (Number(p?.confidence) > 0) {
       out.push({ platform, source: "self_reported", followers: null, checkedAt, ownershipVerified: ownershipVerified.has(platform) });
     }
+  }
+  for (const c of liveMeta || []) {
+    out.push({ platform: c.platform, source: "connected", followers: c.followers, checkedAt: c.checkedAt, ownershipVerified: true });
   }
   return out;
 }

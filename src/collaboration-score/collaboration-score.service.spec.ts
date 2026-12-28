@@ -157,7 +157,7 @@ describe("CollaborationScoreService", () => {
       fetchMetaUserId: jest.fn().mockResolvedValue("55"),
       revokePermissions: jest.fn().mockResolvedValue(true),
     };
-    creatorInsights = { refreshUser: jest.fn().mockResolvedValue(undefined) };
+    creatorInsights = { refreshUser: jest.fn().mockResolvedValue(undefined), latestMetaFollowers: jest.fn().mockResolvedValue(new Map()) };
     socialVerification = { statusesForProfiles: jest.fn().mockResolvedValue(new Map()) };
     youtubeCollector = { platform: "YouTube" as const, collect: jest.fn().mockResolvedValue(null) };
     const instagramCollector = { platform: "Instagram" as const, collect: jest.fn().mockResolvedValue(null) } as any;
@@ -782,6 +782,34 @@ describe("CollaborationScoreService", () => {
       ]);
     });
 
+    it("shows brands 'Verified via login' from the live connection, with the newest follower count", async () => {
+      const id = "64b000000000000000000003";
+      const connectedAt = new Date("2026-12-28T08:00:00Z");
+      const weeklyAt = new Date("2026-12-29T16:30:00Z");
+      auditModel.findOne.mockReturnValue(
+        q({ ...fullAudit, userId: id, platformsCollected: [{ platform: "Facebook", method: "API", handle: "", collectedAt: new Date("2026-12-27T00:00:00Z") }] }),
+      );
+      connectionModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue([
+            { platform: "facebook", followersCount: 448, connectedAt },
+            { platform: "instagram", followersCount: 985, connectedAt },
+          ]),
+        }),
+      });
+      // A weekly refresh after connecting wins; one from before it is ignored.
+      creatorInsights.latestMetaFollowers.mockResolvedValue(new Map([
+        ["instagram", { followers: 1010, checkedAt: weeklyAt }],
+        ["facebook", { followers: 400, checkedAt: new Date("2026-12-20T00:00:00Z") }],
+      ]));
+      const result: any = await service.getAuditForUser(id, { userId: "brand-1", role: "brand" });
+      expect(connectionModel.find).toHaveBeenCalledWith({ userId: id, revokedAt: null });
+      expect(result.platformSources).toEqual([
+        { platform: "Facebook", source: "connected", followers: 448, checkedAt: connectedAt, ownershipVerified: true },
+        { platform: "Instagram", source: "connected", followers: 1010, checkedAt: weeklyAt, ownershipVerified: true },
+      ]);
+    });
+
     it("still answers when the ownership lookup fails", async () => {
       const id = "64b000000000000000000002";
       auditModel.findOne.mockReturnValue(q({ ...fullAudit, userId: id, platformsCollected: [] }));
@@ -1078,7 +1106,7 @@ describe("CollaborationScoreService", () => {
       );
     });
 
-    it("handleOAuthCallback leaves a platform the profile already lists alone", async () => {
+    it("handleOAuthCallback only updates the follower count of a platform the profile already lists", async () => {
       influencerModel.findById.mockReturnValue({
         lean: jest.fn().mockResolvedValue({ ...fakeProfile, socialMedia: [{ platform: "Facebook", handle: "page-1" }] }),
       });
@@ -1091,9 +1119,11 @@ describe("CollaborationScoreService", () => {
         { expiresIn: "10m" },
       );
       await service.handleOAuthCallback("auth-code", signedState);
-      expect(influencerModel.updateOne).not.toHaveBeenCalledWith(
-        expect.objectContaining({ "socialMedia.platform": expect.anything() }),
-        expect.anything(),
+      // No new entry, and nothing on the entry changes except its verified follower count.
+      expect(influencerModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(influencerModel.updateOne).toHaveBeenCalledWith(
+        { _id: "507f1f77bcf86cd799439011", "socialMedia.platform": expect.any(RegExp) },
+        { $set: { "socialMedia.$.followersCount": 250 } },
       );
     });
 

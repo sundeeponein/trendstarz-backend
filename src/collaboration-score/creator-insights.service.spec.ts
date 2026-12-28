@@ -80,6 +80,17 @@ describe("CreatorInsightsService", () => {
     expect(out.platforms.map((p) => p.platform)).toEqual(["instagram"]);
     expect(out.platforms[0]).toMatchObject({ avgReachPerPost: 4200, followerChange: null });
   });
+
+  it("gives the latest weekly Meta follower counts, skipping failed or empty refreshes", async () => {
+    const at = new Date("2026-12-25T16:30:00Z");
+    insightModel.find.mockReturnValue(q([
+      { platform: "instagram", followers: 1010, checkedAt: at },
+      { platform: "facebook", followers: null, checkedAt: at },
+    ]));
+    const out = await service.latestMetaFollowers("u1");
+    expect(insightModel.find).toHaveBeenCalledWith({ userId: "u1", platform: { $in: ["instagram", "facebook"] }, status: "ok" });
+    expect([...out.entries()]).toEqual([["instagram", { followers: 1010, checkedAt: at }]]);
+  });
 });
 
 describe("CreatorInsightsService — YouTube", () => {

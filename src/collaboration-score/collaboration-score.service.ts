@@ -32,7 +32,7 @@ import { YoutubeCollectorService } from "./collectors/youtube-collector.service"
 import { InstagramCollectorService } from "./collectors/instagram-collector.service";
 import { FacebookCollectorService } from "./collectors/facebook-collector.service";
 import { LinkedinCollectorService } from "./collectors/linkedin-collector.service";
-import { platformSources } from "./platform-sources.util";
+import { LiveMetaConnection, platformSources } from "./platform-sources.util";
 import { CreatorInsightsService, metaInsightsEnabled } from "./creator-insights.service";
 import { SocialAccountVerificationService, toSocialProfileType } from "../social-account-verification/social-account-verification.service";
 import {
@@ -713,7 +713,41 @@ export class CollaborationScoreService {
     } catch (err: any) {
       this.logger.warn(`Ownership labels skipped: ${err?.message || err}`);
     }
-    return platformSources(audit, new Date(), verified);
+    return platformSources(audit, new Date(), verified, await this.liveMetaConnections(String(audit?.userId || "")));
+  }
+
+  /**
+   * The creator's current Instagram/Facebook connections, for the source labels.
+   * Followers come from the latest weekly refresh when there is one, otherwise
+   * from connect time. On a lookup error: undefined, so the labels fall back to
+   * what the stored score says.
+   */
+  private async liveMetaConnections(userId: string): Promise<LiveMetaConnection[] | undefined> {
+    if (!userId) return undefined;
+    try {
+      const [connections, weekly] = await Promise.all([
+        this.connectionModel.find({ userId, revokedAt: null }).select("platform followersCount connectedAt").lean(),
+        this.creatorInsights.latestMetaFollowers(userId),
+      ]);
+      const out: LiveMetaConnection[] = [];
+      for (const c of (connections as any[]) || []) {
+        const platform = c?.platform === "instagram" ? "Instagram" : c?.platform === "facebook" ? "Facebook" : null;
+        if (!platform) continue;
+        const fresh = weekly.get(c.platform);
+        const atConnect = Number(c?.followersCount);
+        const connectedAt = c?.connectedAt ? new Date(c.connectedAt) : null;
+        const useWeekly = !!fresh && (!connectedAt || fresh.checkedAt.getTime() >= connectedAt.getTime());
+        out.push({
+          platform,
+          followers: useWeekly ? fresh!.followers : c?.followersCount != null && Number.isFinite(atConnect) && atConnect >= 0 ? atConnect : null,
+          checkedAt: useWeekly ? fresh!.checkedAt : connectedAt,
+        });
+      }
+      return out;
+    } catch (err: any) {
+      this.logger.warn(`Live connection labels skipped: ${err?.message || err}`);
+      return undefined;
+    }
   }
 
   /** The fields canOpenProfile needs, from whichever account kind owns this id. */
@@ -1387,7 +1421,7 @@ export class CollaborationScoreService {
 
   /**
    * Adds a just-connected Instagram/Facebook to profile.socialMedia when the profile
-   * doesn't list it. Only ever adds: an existing entry is never changed. The filter
+   * doesn't list it. An existing entry only gets its verified follower count. The filter
    * keeps two connects at once from adding it twice. Tier is left for the creator
    * (the profile form suggests one from these followers).
    */
@@ -1400,7 +1434,12 @@ export class CollaborationScoreService {
     const listed = (Array.isArray(profile?.socialMedia) ? profile.socialMedia : []).some(
       (e: any) => String(e?.platform || "").trim().toLowerCase() === decoded.platform,
     );
-    if (!profile || listed || !account.profileHandle) return;
+    if (!profile) return;
+    if (listed) {
+      await this.refreshListedFollowers(decoded, label, account.followersCount);
+      return;
+    }
+    if (!account.profileHandle) return;
     const socialAccountId = newSocialAccountId();
     try {
       await this.modelForUserType(this.paymentUserType(decoded.role)).updateOne(
@@ -1430,6 +1469,28 @@ export class CollaborationScoreService {
     } catch (err: any) {
       // Best-effort: the connection itself is saved; the creator can still add it on the form.
       this.logger.warn(`Could not add connected ${label} to profile ${decoded.userId}: ${err?.message || err}`);
+    }
+  }
+
+  /**
+   * The profile already lists this platform: store the verified follower count
+   * on that entry, so totals such as "combined followers" on the profile use it.
+   * Changes nothing else on the entry. Best-effort.
+   */
+  private async refreshListedFollowers(
+    decoded: { userId: string; role: string },
+    label: "Instagram" | "Facebook",
+    followersCount: number | null,
+  ): Promise<void> {
+    const n = Number(followersCount);
+    if (followersCount == null || !Number.isFinite(n) || n < 0) return;
+    try {
+      await this.modelForUserType(this.paymentUserType(decoded.role)).updateOne(
+        { _id: decoded.userId, "socialMedia.platform": new RegExp(`^\\s*${label}\\s*$`, "i") },
+        { $set: { "socialMedia.$.followersCount": n } },
+      );
+    } catch (err: any) {
+      this.logger.warn(`Could not update ${label} followers on profile ${decoded.userId}: ${err?.message || err}`);
     }
   }
 

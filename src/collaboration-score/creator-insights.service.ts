@@ -198,6 +198,23 @@ export class CreatorInsightsService {
     return "unavailable";
   }
 
+  /**
+   * Latest weekly Meta follower counts per platform ("instagram" / "facebook"),
+   * for the live "Verified via login" labels. Only successful refreshes count.
+   */
+  async latestMetaFollowers(userId: string): Promise<Map<string, { followers: number; checkedAt: Date }>> {
+    const docs: any[] = await this.insightModel
+      .find({ userId: String(userId), platform: { $in: ["instagram", "facebook"] }, status: "ok" })
+      .select("platform followers checkedAt")
+      .lean();
+    const out = new Map<string, { followers: number; checkedAt: Date }>();
+    for (const d of docs) {
+      const n = Number(d?.followers);
+      if (d?.followers != null && Number.isFinite(n) && n >= 0 && d?.checkedAt) out.set(d.platform, { followers: n, checkedAt: new Date(d.checkedAt) });
+    }
+    return out;
+  }
+
   /** The creator's own insights, for their score page. Never offered to anyone else. */
   async getForUser(userId: string) {
     const [docs, connections] = await Promise.all([
