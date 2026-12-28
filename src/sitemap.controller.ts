@@ -111,6 +111,7 @@ export class SitemapController {
     const staticUrls = [
       { loc: `${BASE_URL}/`, priority: "1.0", changefreq: "daily", lastmod: today },
       { loc: `${BASE_URL}/search`, priority: "0.9", changefreq: "daily", lastmod: today },
+      { loc: `${BASE_URL}/plans`, priority: "0.8", changefreq: "weekly", lastmod: today },
       { loc: `${BASE_URL}/how-it-works`, priority: "0.8", changefreq: "monthly", lastmod: today },
       { loc: `${BASE_URL}/how-it-works/influencers`, priority: "0.8", changefreq: "monthly", lastmod: today },
       { loc: `${BASE_URL}/how-it-works/brands`, priority: "0.8", changefreq: "monthly", lastmod: today },
