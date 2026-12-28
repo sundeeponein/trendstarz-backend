@@ -51,6 +51,24 @@ describe("pickMetaAccount", () => {
       facebookPageId: "22222", metaUserId: "9001",
     });
   });
+  it("matches a Facebook Page by its display name, ignoring case and spaces", async () => {
+    const named = (id: string, name: string, username: string | null) => ({ ...page(id, username), name });
+    for (const declared of ["DearChef", "dear chef", "Dear Chef!"]) {
+      const m = meta([named("11111", "Other Page", "other"), named("22222", "DearChef", "dearchefs")]);
+      await expect(pickMetaAccount(m, "facebook", "t", [declared])).resolves.toMatchObject({
+        facebookPageId: "22222", profileHandle: "dearchefs",
+      });
+    }
+  });
+
+  it("prefers a username match and never guesses between two Pages with the same name", async () => {
+    const named = (id: string, name: string, username: string | null) => ({ ...page(id, username), name });
+    const byUsername = meta([named("11111", "chefpage", "xpage1"), named("22222", "Other", "chefpage")]);
+    await expect(pickMetaAccount(byUsername, "facebook", "t", ["chefpage"])).resolves.toMatchObject({ facebookPageId: "22222" });
+    const twins = meta([named("11111", "Dear Chef", "a1"), named("22222", "Dear Chef", "a2")]);
+    await expect(pickMetaAccount(twins, "facebook", "t", ["Dear Chef"])).rejects.toMatchObject({ code: "choose_account" });
+  });
+
   it("names the accounts it found and the one on the profile when they differ", async () => {
     await expect(pickMetaAccount(meta(), "instagram", "t", ["@someone_else"])).rejects.toMatchObject({
       code: "account_mismatch", details: { found: ["User_B"], expected: "someone_else" },
