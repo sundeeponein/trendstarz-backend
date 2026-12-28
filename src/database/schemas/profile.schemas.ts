@@ -421,6 +421,9 @@ export const InfluencerSchema = new Schema(
             // 3D-1d: server-set when the creator last set this rate (new row,
             // price or on/off changed). Null = never confirmed since tracking began.
             priceConfirmedAt: { type: Date, default: null },
+            // Server-set on save (2026-12-28): live rate above the usual range for the
+            // account's audience tier — brands see "Higher than usual" (price-changes.util).
+            aboveUsualRange: { type: Boolean, default: false },
           },
         ],
         // Additive, optional — used by Collaboration Score for platforms

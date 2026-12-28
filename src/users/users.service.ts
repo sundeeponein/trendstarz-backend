@@ -3667,15 +3667,31 @@ export class UsersService implements OnModuleInit {
    * Uses the accounts as stored before the save. Best effort: on any failure an
    * account falls back to Starter (the strictest range), never to no check.
    */
+  /**
+   * The audience tier each account's rates are compared with (2026-12-28):
+   * the admin-verified tier, else the tier of verified followers (a connected
+   * Instagram/Facebook account, or a fresh YouTube check), else — when
+   * `chosenFrom` is given (a save) — the tier the creator picked, else Starter.
+   * Without `chosenFrom` (the profile page) unverified accounts are left out:
+   * the form then follows its own tier dropdown.
+   */
   private async rateApprovalTiers(
     profileId: unknown,
     socialBefore: any[],
+    chosenFrom?: any[],
   ): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const id = String(profileId || "");
-    for (const entry of socialBefore) {
-      const sid = String(entry?.socialAccountId || "");
-      if (sid) out.set(sid, "Starter");
+    if (chosenFrom) {
+      const chosen = new Map(
+        [...socialBefore, ...chosenFrom]
+          .filter((e) => e?.socialAccountId && String(e?.tier || "").trim())
+          .map((e) => [String(e.socialAccountId), String(e.tier)] as [string, string]),
+      );
+      for (const entry of [...socialBefore, ...chosenFrom]) {
+        const sid = String(entry?.socialAccountId || "");
+        if (sid) out.set(sid, chosen.get(sid) || "Starter");
+      }
     }
     try {
       const statuses = await this.socialAccountVerification.statusesForProfiles(
@@ -3692,12 +3708,30 @@ export class UsersService implements OnModuleInit {
         )
         .toArray();
       const obsById = new Map(observations.map((o) => [String(o.socialAccountId), o]));
+      // Followers read through Meta login (Instagram / Facebook Page).
+      const connections: any[] = await this.influencerModel.db
+        .collection("social_oauth_connections")
+        .find({ userId: id, revokedAt: null }, { projection: { platform: 1, followersCount: 1 } })
+        .toArray();
+      const metaFollowers = new Map(
+        connections
+          .filter((c) => Number(c?.followersCount) > 0)
+          .map((c) => [String(c.platform || "").toLowerCase(), Number(c.followersCount)] as [string, number]),
+      );
       const now = Date.now();
-      for (const entry of socialBefore) {
+      const beforeIds = new Set(socialBefore.map((e) => String(e?.socialAccountId || "")));
+      const added = (chosenFrom || []).filter((e) => !beforeIds.has(String(e?.socialAccountId || "")));
+      for (const entry of [...socialBefore, ...added]) {
         const sid = String(entry?.socialAccountId || "");
         if (!sid) continue;
-        if (mine?.get(sid)?.tier === "verified" && entry?.tier) {
+        if (beforeIds.has(sid) && mine?.get(sid)?.tier === "verified" && entry?.tier) {
           out.set(sid, String(entry.tier));
+          continue;
+        }
+        const connected = metaFollowers.get(String(entry?.platform || "").toLowerCase());
+        const byLogin = connected ? tierForFollowers(connected) : null;
+        if (byLogin) {
+          out.set(sid, byLogin.label);
           continue;
         }
         const o = obsById.get(sid);
@@ -3860,7 +3894,11 @@ export class UsersService implements OnModuleInit {
       // the admin-verified tier as stored BEFORE this save, else TrendStarZ's
       // checked YouTube tier, else Starter — a tier picked in this same save
       // never unlocks a higher range.
-      const approvalTiers = await this.rateApprovalTiers(userDoc._id, socialBefore);
+      const approvalTiers = await this.rateApprovalTiers(
+        userDoc._id,
+        socialBefore,
+        Array.isArray(updateData.socialMedia) ? updateData.socialMedia : [],
+      );
       const held = holdSocialRates(socialBefore, updateData.socialMedia, approvalTiers);
       updateData.socialMedia = held.socialMedia;
       priceHold = held;

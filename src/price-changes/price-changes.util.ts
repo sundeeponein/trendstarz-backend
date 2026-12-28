@@ -26,7 +26,15 @@ import { rangeFor } from "../collaboration-score/rate-suggestion.util";
  *  - "pricing": photographer pricing[] (Starting Price, Per Shoot, Hourly…)
  */
 
-export const BIG_JUMP_FACTOR = 2;
+/**
+ * Rate rule (2026-12-28): rates go live straight away. Only a rate far above
+ * normal waits for an admin (likely a typo): more than RATE_LIMIT_FACTOR × the
+ * top of the usual range for the account's audience tier, or — for rates with
+ * no range — a jump to BIG_JUMP_FACTOR × the current price. A live rate above
+ * the usual range is marked aboveUsualRange so brands see a note.
+ */
+export const RATE_LIMIT_FACTOR = 5;
+export const BIG_JUMP_FACTOR = 5;
 
 export type PriceSource = "social" | "pricing";
 
@@ -111,7 +119,7 @@ export function holdRateRows(
     const range = rangeTop ? rangeTop(name) : null;
     const raised = oldPrice === null || newPrice > oldPrice;
     const hold = range
-      ? raised && range.top !== null && newPrice > range.top
+      ? raised && range.top !== null && newPrice > range.top * RATE_LIMIT_FACTOR
       : isBigJump(oldPrice, newPrice);
     if (hold) {
       held.push(change);
@@ -168,7 +176,26 @@ export function holdSocialRates(
     );
     applied.push(...result.applied);
     held.push(...result.held);
-    return { ...entry, contentTypes: result.rows };
+    const rows = approvalTiers
+      ? markAboveUsualRange(result.rows, approvalTiers.get(socialAccountId) || "Starter")
+      : result.rows;
+    return { ...entry, contentTypes: rows };
   });
   return { socialMedia, applied, held };
+}
+
+/**
+ * Marks each live rate that is above the usual range for the audience tier
+ * (aboveUsualRange: true) so brands see "Higher than usual for this creator's
+ * audience size". Rates with no range, or off, are never marked.
+ */
+export function markAboveUsualRange(rows: unknown, tier: string): any[] {
+  return (Array.isArray(rows) ? rows : []).map((raw: any) => {
+    const row = plain(raw);
+    const range = rangeFor(tier, row?.name);
+    const price = Number(row?.price);
+    row.aboveUsualRange =
+      !!range && range.top !== null && row?.enabled !== false && Number.isFinite(price) && price > range.top;
+    return row;
+  });
 }

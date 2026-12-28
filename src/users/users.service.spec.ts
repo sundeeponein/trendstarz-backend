@@ -1476,11 +1476,15 @@ describe("UsersService creator saves vs admin verification (documents)", () => {
 });
 
 describe("rate approval tier (usual-range rule, 2026-11-15)", () => {
-  const make = (statuses: Map<string, Map<string, { tier?: string }>>, observations: any[]) =>
+  const make = (statuses: Map<string, Map<string, { tier?: string }>>, observations: any[], connections: any[] = []) =>
     new UsersService(
       {} as any, {} as any, {} as any,
       {
-        db: { collection: () => ({ find: () => ({ toArray: async () => observations }) }) },
+        db: {
+          collection: (name: string) => ({
+            find: () => ({ toArray: async () => (name === "social_oauth_connections" ? connections : observations) }),
+          }),
+        },
       } as any,
       {} as any, {} as any, {} as any, {} as any,
       { updateMany: jest.fn() } as any,
@@ -1498,13 +1502,26 @@ describe("rate approval tier (usual-range rule, 2026-11-15)", () => {
     { socialAccountId: "fb", platform: "Facebook", handle: "me", tier: "Mega / Celebrity" },
   ];
 
-  it("verified tier, else checked YouTube tier, else Starter", async () => {
+  it("verified tier, else verified followers; unverified left to the form on the profile page", async () => {
     const service: any = make(
       new Map([["p1", new Map([["ig", { tier: "verified" }], ["yt", { tier: "pending" }]])]]),
       [{ socialAccountId: "yt", observedFollowersCount: 27, observedHandle: "@MyChan", capturedAt: recent }],
     );
     const tiers = await service.rateApprovalTiers("p1", social);
-    expect(Object.fromEntries(tiers)).toEqual({ ig: "Micro", yt: "Starter", fb: "Starter" });
+    expect(Object.fromEntries(tiers)).toEqual({ ig: "Micro", yt: "Starter" });
+  });
+
+  it("on a save, an unverified account uses the tier the creator picked (2026-12-28)", async () => {
+    const service: any = make(new Map(), []);
+    const tiers = await service.rateApprovalTiers("p1", social, [{ ...social[2], tier: "Nano" }]);
+    expect(Object.fromEntries(tiers)).toEqual({ ig: "Micro", yt: "Macro", fb: "Nano" });
+  });
+
+  it("followers read through Meta login decide over the picked tier", async () => {
+    const service: any = make(new Map(), [], [{ platform: "facebook", followersCount: 448 }]);
+    const tiers = await service.rateApprovalTiers("p1", social, social);
+    expect(tiers.get("fb")).toBe("Nano");
+    expect(tiers.get("ig")).toBe("Micro"); // not connected: picked tier
   });
 
   it("a stale or different-handle YouTube check doesn't count", async () => {
@@ -1512,10 +1529,10 @@ describe("rate approval tier (usual-range rule, 2026-11-15)", () => {
     const service: any = make(new Map(), [
       { socialAccountId: "yt", observedFollowersCount: 50000, observedHandle: "mychan", capturedAt: old },
     ]);
-    expect((await service.rateApprovalTiers("p1", social)).get("yt")).toBe("Starter");
+    expect((await service.rateApprovalTiers("p1", social)).get("yt")).toBeUndefined();
     const other: any = make(new Map(), [
       { socialAccountId: "yt", observedFollowersCount: 50000, observedHandle: "someoneelse", capturedAt: recent },
     ]);
-    expect((await other.rateApprovalTiers("p1", social)).get("yt")).toBe("Starter");
+    expect((await other.rateApprovalTiers("p1", social, social)).get("yt")).toBe("Macro"); // picked tier
   });
 });
