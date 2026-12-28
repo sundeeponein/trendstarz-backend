@@ -23,6 +23,7 @@ import {
   ObservedAccountData,
   YoutubeObserver,
 } from "./platform-observers";
+import { tierForFollowers } from "../utils/tier-ranges.util";
 
 /**
  * Stage 3A-2 — Platform Data Observation (OBSERVED only).
@@ -47,6 +48,8 @@ export interface SocialAccountObservationView {
   requiresConnection: boolean;
   /** For requiresConnection platforms: whether the creator has connected it. null otherwise. */
   connected: boolean | null;
+  /** Connected via Meta login: verified followers, last check and the tier they fit (admin only). */
+  metaConnection?: { followers: number | null; checkedAt: Date | null; suggestedTier: string | null } | null;
   observation: {
     status: ObservationStatus;
     lastError: ObservationFailureReason | null;
@@ -333,15 +336,27 @@ export class SocialAccountObservationService {
     const connected = needsMeta
       ? await this.meta.connectedPlatforms(profileType, profileId)
       : new Set<string>();
-    return entries.map((entry) =>
-      this.view(
+    const details = needsMeta && typeof this.meta.connectionDetails === "function"
+      ? await this.meta.connectionDetails(profileType, profileId).catch(() => new Map())
+      : new Map();
+    return entries.map((entry) => {
+      const view = this.view(
         entry,
         isSocialAccountId(entry.socialAccountId)
           ? byId.get(entry.socialAccountId)
           : null,
         connected,
-      ),
-    );
+      );
+      const d = view.connected ? details.get(view.platformKey) : undefined;
+      if (d) {
+        view.metaConnection = {
+          followers: d.followers,
+          checkedAt: d.checkedAt,
+          suggestedTier: tierForFollowers(d.followers)?.label ?? null,
+        };
+      }
+      return view;
+    });
   }
 
   private fetch(

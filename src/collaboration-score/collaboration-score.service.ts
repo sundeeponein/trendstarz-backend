@@ -8,7 +8,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
+import { MetaAutoVerifyService } from "./meta-auto-verify.service";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
 import * as jwt from "jsonwebtoken";
@@ -117,6 +119,7 @@ export class CollaborationScoreService {
     instagramCollector: InstagramCollectorService,
     facebookCollector: FacebookCollectorService,
     linkedinCollector: LinkedinCollectorService,
+    @Optional() private readonly metaAutoVerify?: MetaAutoVerifyService,
   ) {
     this.collectors = {
       YouTube: youtubeCollector,
@@ -822,6 +825,26 @@ export class CollaborationScoreService {
     return filtered;
   }
 
+  /**
+   * The score card for visitors who aren't logged in (public profile pages):
+   * the same brand-safe fields and source labels logged-in viewers get, and
+   * only where a guest could open the profile itself (approved, not deleted or
+   * suspended, visibility open to guests). Anything else reads as "none".
+   */
+  async getPublicAudit(targetUserId: string) {
+    const id = String(targetUserId || "").trim();
+    const notFound = () => new NotFoundException("No TrendScore audit found for this user");
+    if (!Types.ObjectId.isValid(id)) throw notFound();
+    const profile = await this.profileForVisibility(id);
+    if (!canOpenProfile(profile, null)) throw notFound();
+    const audit: any = await this.auditModel.findOne({ userId: id, isCurrent: true }).lean();
+    if (!audit) throw notFound();
+    const filtered: any = {};
+    for (const field of BRAND_SAFE_FIELDS) filtered[field] = (audit as any)[field];
+    filtered.platformSources = await this.platformSourcesFor(audit);
+    return filtered;
+  }
+
   private paymentUserType(role: any): CollaborationScoreUserType {
     const normalized = String(role || "").toLowerCase();
     if (normalized === "brand") return "Brand";
@@ -1399,6 +1422,8 @@ export class CollaborationScoreService {
     // Connected but not on the profile: add it, so the score, insights and profile
     // all see it without the creator having to save the form. Before the free score.
     await this.addConnectedPlatformToProfile(decoded, profile, account);
+    // Logging in proves ownership; a matching tier is verified too (mismatches wait for admin).
+    await this.metaAutoVerify?.verifyUser(decoded.userId, decoded.platform);
 
     if (!existingConnection && !(await this.freeConnectScoreUsed
 (decoded.userId, decoded.platform))) {
@@ -1546,6 +1571,7 @@ export class CollaborationScoreService {
       ? false
       : await this.metaOAuthService.revokePermissions(platform, connection.accessToken);
     await purgeMetaPlatformData(this.connectionModel.db, String(userId), [platform]);
+    await this.metaAutoVerify?.withdraw(String(userId), String(connection.userType || ""), [platform]);
     await this.connectionModel.deleteOne({ _id: connection._id });
     return { success: true, metaAccessRemoved };
   }

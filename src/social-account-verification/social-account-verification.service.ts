@@ -387,6 +387,178 @@ export class SocialAccountVerificationService {
   }
 
   /**
+   * Ownership proven by the creator logging in to the account itself (Meta login).
+   * Snapshot is the profile handle at that moment, so a later handle change shows
+   * as pending again (effectiveDecision). Never overrides an admin decision.
+   */
+  async recordAutomaticOwnershipDecision(params: {
+    profileType: SocialProfileType;
+    profileId: string;
+    entry: any;
+    decidedByName: string;
+    note: string;
+    now?: Date;
+  }): Promise<boolean> {
+    const entry = plain(params.entry);
+    const socialAccountId: unknown = entry.socialAccountId;
+    if (!isSocialAccountId(socialAccountId)) return false;
+    const now = params.now ?? new Date();
+    const { profileType, profileId } = params;
+    const filter = { profileType, profileId, socialAccountId };
+    const existing: any = await this.stateModel.findOne(filter).lean();
+    const previous = effectiveDecision("ownership", existing?.ownership, entry);
+    if (previous.status === "verified" || previous.status === "rejected") {
+      return false;
+    }
+    const platformKey = String(
+      entry.platformKey || derivePlatformKey(entry.platform),
+    );
+    await this.stateModel.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          platformKey,
+          ownership: {
+            status: "verified",
+            method: "auto",
+            evidenceBasis: "observed",
+            decidedHandle: String(entry.handle ?? ""),
+            decidedAt: now,
+            decidedById: "system",
+            decidedByName: params.decidedByName,
+            decidedByRole: "system",
+            note: params.note,
+          },
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    await this.reviewModel.create({
+      socialAccountId,
+      profileId,
+      profileType,
+      platformKey,
+      platform: String(entry.platform ?? ""),
+      handle: String(entry.handle ?? ""),
+      declaredTier: String(entry.tier ?? ""),
+      reviewType: "ownership",
+      previousStatus: previous.status,
+      newStatus: "verified",
+      method: "auto",
+      evidenceBasis: "observed",
+      decidedAt: now,
+      decidedById: "system",
+      decidedByName: params.decidedByName,
+      decidedByRole: "system",
+      note: params.note,
+    });
+    return true;
+  }
+
+  /** Accounts holding a decided automatic decision by `decidedByName` (read-only). */
+  async automaticStates(
+    decidedByName: string,
+    platformKeys: string[],
+  ): Promise<Array<{ profileType: string; profileId: string; platformKey: string }>> {
+    const rows: any[] = await this.stateModel
+      .find({
+        platformKey: { $in: platformKeys },
+        $or: [
+          { "ownership.decidedByName": decidedByName, "ownership.status": { $in: [...DECIDED_STATUSES] } },
+          { "tier.decidedByName": decidedByName, "tier.status": { $in: [...DECIDED_STATUSES] } },
+        ],
+      })
+      .select("profileType profileId platformKey")
+      .lean();
+    return rows.map((r) => ({
+      profileType: String(r.profileType),
+      profileId: String(r.profileId),
+      platformKey: String(r.platformKey),
+    }));
+  }
+
+  /**
+   * Puts automatic decisions made by `decidedByName` back to pending for the given
+   * platforms of a profile (e.g. the creator disconnected Meta). Admin decisions
+   * are left untouched. Returns how many decisions were withdrawn.
+   */
+  async withdrawAutomaticDecisions(params: {
+    profileType: SocialProfileType;
+    profileId: string;
+    platformKeys: string[];
+    decidedByName: string;
+    reason: string;
+    note: string;
+    now?: Date;
+  }): Promise<number> {
+    const now = params.now ?? new Date();
+    const { profileType, profileId, decidedByName } = params;
+    const states: any[] = await this.stateModel
+      .find({
+        profileType,
+        profileId,
+        platformKey: { $in: params.platformKeys },
+        $or: [
+          { "ownership.decidedByName": decidedByName },
+          { "tier.decidedByName": decidedByName },
+        ],
+      })
+      .lean();
+    let withdrawn = 0;
+    for (const state of states) {
+      for (const reviewType of ["ownership", "tier"] as SocialReviewType[]) {
+        const decision = state[reviewType];
+        if (
+          !decision ||
+          decision.decidedByName !== decidedByName ||
+          !(DECIDED_STATUSES as readonly string[]).includes(decision.status)
+        ) {
+          continue;
+        }
+        const res = await this.stateModel.updateOne(
+          {
+            _id: state._id,
+            [`${reviewType}.status`]: decision.status,
+            [`${reviewType}.decidedAt`]: decision.decidedAt,
+          },
+          {
+            $set: {
+              [reviewType]: {
+                status: "pending",
+                note: "",
+                invalidatedAt: now,
+                invalidatedReason: params.reason,
+                lastDecision: decisionSnapshot(decision),
+              },
+            },
+          },
+        );
+        if (!res?.modifiedCount) continue;
+        withdrawn++;
+        await this.reviewModel.create({
+          socialAccountId: state.socialAccountId,
+          profileId,
+          profileType,
+          platformKey: String(state.platformKey || ""),
+          platform: "",
+          handle: String(decision.decidedHandle ?? ""),
+          declaredTier: String(decision.decidedTier ?? ""),
+          reviewType,
+          previousStatus: decision.status,
+          newStatus: "pending",
+          method: "invalidated",
+          decidedAt: now,
+          decidedById: "SYSTEM",
+          decidedByName: "System",
+          decidedByRole: "system",
+          note: params.note,
+        });
+      }
+    }
+    return withdrawn;
+  }
+
+  /**
    * Profiles that have at least one ownership/tier review reset to pending by
    * a handle/tier change (and not re-decided since). Read-only; used by the
    * admin "Social media changed" filter and row badge.

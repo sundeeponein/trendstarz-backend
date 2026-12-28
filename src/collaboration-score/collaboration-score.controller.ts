@@ -246,6 +246,16 @@ export class CollaborationScoreController {
     return this.service.getPlatformFlags();
   }
 
+  /**
+   * GET /api/audit/public/:userId — no login: the brand-safe score and source
+   * labels for a public profile page. Throttled like other anonymous reads.
+   */
+  @Throttle({ default: { ttl: 60000, limit: 60 } })
+  @Get("public/:userId")
+  getPublicAudit(@Param("userId") userId: string) {
+    return this.service.getPublicAudit(userId);
+  }
+
   /** GET /api/audit/:userId — full detail for self, brand-safe filtered otherwise. */
   @UseGuards(JwtAuthGuard)
   @Get(":userId")

@@ -321,6 +321,27 @@ export class MetaObserver {
     return connectedPlatformsFrom(rows || []);
   }
 
+  /** Admin view: follower count and last check of each active Meta connection (2026-12-28). */
+  async connectionDetails(
+    profileType: SocialProfileType,
+    profileId: string,
+  ): Promise<Map<string, { followers: number | null; checkedAt: Date | null; handle: string }>> {
+    const rows: any[] = await this.connectionModel
+      .find({ userId: profileId, userType: profileType, platform: { $in: ["instagram", "facebook"] }, revokedAt: null })
+      .select("platform handle followersCount connectedAt lastRefreshedAt")
+      .lean();
+    return new Map(
+      (rows || []).map((r) => [
+        String(r.platform),
+        {
+          followers: r.followersCount ?? null,
+          checkedAt: r.lastRefreshedAt || r.connectedAt || null,
+          handle: String(r.handle ?? ""),
+        },
+      ]),
+    );
+  }
+
   /**
    * Reuses the creator's existing Meta OAuth connection (token stays in
    * social_oauth_connections, select:false). The connection is per profile +

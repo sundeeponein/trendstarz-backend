@@ -29,6 +29,8 @@ import { YoutubeCollectorService } from "./collectors/youtube-collector.service"
 import { InstagramCollectorService } from "./collectors/instagram-collector.service";
 import { FacebookCollectorService } from "./collectors/facebook-collector.service";
 import { LinkedinCollectorService } from "./collectors/linkedin-collector.service";
+import { MetaAutoVerifyService } from "./meta-auto-verify.service";
+import { PriceChangesModule } from "../price-changes/price-changes.module";
 
 @Module({
   imports: [
@@ -66,6 +68,7 @@ import { LinkedinCollectorService } from "./collectors/linkedin-collector.servic
     ]),
     ProfileVerificationModule,
     SocialAccountVerificationModule,
+    PriceChangesModule,
   ],
   controllers: [CollaborationScoreController],
   providers: [
@@ -80,6 +83,7 @@ import { LinkedinCollectorService } from "./collectors/linkedin-collector.servic
     CollaborationScoreNightlyService,
     SocialOAuthRefreshService,
     CreatorInsightsService,
+    MetaAutoVerifyService,
     // Not exported by PaymentModule — re-declared here the same way
     // MonetizationModule does; RazorpayService has no injected deps, so a
     // second instance is harmless (see razorpay.service.ts).

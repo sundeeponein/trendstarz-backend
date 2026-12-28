@@ -818,6 +818,29 @@ describe("CollaborationScoreService", () => {
       expect(result.collaborationScore).toBe(82);
       expect(result.platformSources).toEqual([]);
     });
+
+    describe("getPublicAudit — visitors who aren't logged in", () => {
+      const id = "64b000000000000000000009";
+
+      it("gives guests only the brand-safe score and labels", async () => {
+        auditModel.findOne.mockReturnValue(q({ ...fullAudit, userId: id, platformsCollected: [] }));
+        const result: any = await service.getPublicAudit(id);
+        expect(auditModel.findOne).toHaveBeenCalledWith({ userId: id, isCurrent: true });
+        expect(result.collaborationScore).toBe(82);
+        expect(result.platformSources).toEqual([]);
+        for (const hidden of ["aiAnalysis", "platformsCollected", "pricingSuggestion", "profileCompletenessScore", "aiInputTokens"]) {
+          expect(result[hidden]).toBeUndefined();
+        }
+      });
+
+      it("is 'not found' for profiles a guest can't open, and for bad ids", async () => {
+        for (const profile of [{ status: "accepted", profileVisibility: "PRIVATE" }, { status: "pending" }, { status: "accepted", isDeleted: true }, null]) {
+          target = profile;
+          await expect(service.getPublicAudit(id)).rejects.toThrow("No TrendScore audit found");
+        }
+        await expect(service.getPublicAudit("not-an-id")).rejects.toThrow("No TrendScore audit found");
+      });
+    });
   });
 
   describe("previewFromYoutubeUrl — anonymous, pre-registration teaser", () => {

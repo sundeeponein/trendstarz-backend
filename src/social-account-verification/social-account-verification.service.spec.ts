@@ -20,8 +20,9 @@ const reviveDates = (doc: any) => {
 function getPath(doc: any, path: string) {
   return path.split(".").reduce((v, k) => (v == null ? undefined : v[k]), doc);
 }
-function matches(doc: any, filter: any) {
-  return Object.entries(filter).every(([path, cond]: [string, any]) => {
+function matches(doc: any, filter: any): boolean {
+  return Object.entries(filter).every(([path, cond]: [string, any]): boolean => {
+    if (path === "$or") return (cond as any[]).some((f): boolean => matches(doc, f));
     const v = getPath(doc, path);
     if (cond && typeof cond === "object" && "$in" in cond)
       return cond.$in.includes(v);
@@ -835,5 +836,49 @@ describe("SocialAccountVerificationService.profileIdsWithChangedReviews", () => 
       (await empty.service.profileIdsWithChangedReviews("Influencer", [])).size,
     ).toBe(0);
     expect(empty.find).not.toHaveBeenCalled();
+  });
+});
+
+describe("SocialAccountVerificationService — automatic Meta login decisions", () => {
+  const META = "Auto (Meta login)";
+  const entry = () => ({ socialAccountId: ID_A, platform: "Instagram", platformKey: "instagram", handle: "dearchefs1", tier: "Nano" });
+
+  it("records ownership as verified (auto), with a review row", async () => {
+    const { service, states, reviews } = setup();
+    const done = await service.recordAutomaticOwnershipDecision({
+      profileType: "Influencer", profileId: "p1", entry: entry(), decidedByName: META, note: "Logged in",
+    });
+    expect(done).toBe(true);
+    expect(states[0].ownership).toMatchObject({ status: "verified", method: "auto", decidedHandle: "dearchefs1", decidedByName: META });
+    expect(reviews[0]).toMatchObject({ reviewType: "ownership", newStatus: "verified", method: "auto" });
+  });
+
+  it("never overrides an admin ownership decision", async () => {
+    const { service, reviews } = setup({
+      states: [{ profileType: "Influencer", profileId: "p1", socialAccountId: ID_A, platformKey: "instagram",
+        ownership: { status: "rejected", decidedHandle: "dearchefs1", decidedAt: new Date(), decidedByName: "Asha Admin" } }],
+    });
+    const done = await service.recordAutomaticOwnershipDecision({
+      profileType: "Influencer", profileId: "p1", entry: entry(), decidedByName: META, note: "Logged in",
+    });
+    expect(done).toBe(false);
+    expect(reviews).toHaveLength(0);
+  });
+
+  it("withdraws only automatic decisions by that name", async () => {
+    const at = new Date("2026-12-28T08:00:00Z");
+    const { service, states, reviews } = setup({
+      states: [{ profileType: "Influencer", profileId: "p1", socialAccountId: ID_A, platformKey: "instagram",
+        ownership: { status: "verified", decidedHandle: "dearchefs1", decidedAt: at, decidedByName: META },
+        tier: { status: "verified", decidedTier: "Nano", decidedAt: at, decidedByName: "Asha Admin" } }],
+    });
+    const n = await service.withdrawAutomaticDecisions({
+      profileType: "Influencer", profileId: "p1", platformKeys: ["instagram"], decidedByName: META,
+      reason: "meta_disconnected", note: "Disconnected",
+    });
+    expect(n).toBe(1);
+    expect(states[0].ownership).toMatchObject({ status: "pending", invalidatedReason: "meta_disconnected" });
+    expect(states[0].tier.status).toBe("verified");
+    expect(reviews[0]).toMatchObject({ reviewType: "ownership", newStatus: "pending", method: "invalidated" });
   });
 });
