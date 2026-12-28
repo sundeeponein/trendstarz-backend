@@ -42,11 +42,29 @@ export interface LiveMetaConnection {
 }
 const YOUTUBE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * The YouTube channel on the profile now, and the latest nightly check of it. When the
+ * score read a different channel (the creator changed it since), its count is not shown:
+ * the nightly check is used if it read the current channel, otherwise no count.
+ */
+export interface CurrentYoutube {
+  profileHandle: string | null;
+  observation?: { handle: string; followers: number | null; capturedAt: Date | null } | null;
+}
+
+/** "@RebuildWithSundeep", "youtube.com/@rebuildwithsundeep" → "rebuildwithsundeep". */
+export function youtubeHandleKey(raw: unknown): string {
+  const text = String(raw ?? "").trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const last = text.split("/").pop() || "";
+  return last.replace(/^@+/, "");
+}
+
 export function platformSources(
   audit: any,
   now: Date = new Date(),
   ownershipVerified: Set<string> = new Set(),
   liveMeta?: LiveMetaConnection[],
+  youtube?: CurrentYoutube,
 ): PlatformSource[] {
   const out: PlatformSource[] = [];
   const useLive = Array.isArray(liveMeta);
@@ -63,8 +81,20 @@ export function platformSources(
         if (!p?.handle) continue; // disconnected: its data was deleted
         out.push({ platform, source: "connected", followers, checkedAt, ownershipVerified: true });
       } else {
-        const fresh = !!checkedAt && now.getTime() - checkedAt.getTime() <= YOUTUBE_MAX_AGE_MS;
-        out.push({ platform, source: "public", followers: fresh ? followers : null, checkedAt, ownershipVerified: ownershipVerified.has(platform) });
+        let count = followers;
+        let at = checkedAt;
+        if (platform === "YouTube" && youtube) {
+          const current = youtubeHandleKey(youtube.profileHandle);
+          if (!current) continue; // the channel was removed from the profile
+          if (youtubeHandleKey(p?.handle) !== current) {
+            const obs = youtube.observation;
+            const obsMatches = !!obs && youtubeHandleKey(obs.handle) === current && obs.followers != null && !!obs.capturedAt;
+            count = obsMatches ? obs!.followers : null;
+            at = obsMatches ? new Date(obs!.capturedAt as Date) : null;
+          }
+        }
+        const fresh = !!at && now.getTime() - at.getTime() <= YOUTUBE_MAX_AGE_MS;
+        out.push({ platform, source: "public", followers: fresh ? count : null, checkedAt: at, ownershipVerified: ownershipVerified.has(platform) });
       }
     } else if (liveSet.has(platform)) {
       continue; // typed-in figures give way to the live connection (added below)

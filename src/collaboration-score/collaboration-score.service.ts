@@ -34,7 +34,7 @@ import { YoutubeCollectorService } from "./collectors/youtube-collector.service"
 import { InstagramCollectorService } from "./collectors/instagram-collector.service";
 import { FacebookCollectorService } from "./collectors/facebook-collector.service";
 import { LinkedinCollectorService } from "./collectors/linkedin-collector.service";
-import { LiveMetaConnection, platformSources } from "./platform-sources.util";
+import { CurrentYoutube, LiveMetaConnection, platformSources } from "./platform-sources.util";
 import { CreatorInsightsService, metaInsightsEnabled } from "./creator-insights.service";
 import { SocialAccountVerificationService, toSocialProfileType } from "../social-account-verification/social-account-verification.service";
 import {
@@ -699,6 +699,7 @@ export class CollaborationScoreService {
    */
   private async platformSourcesFor(audit: any) {
     const verified = new Set<string>();
+    let youtube: CurrentYoutube | undefined;
     try {
       const userId = String(audit?.userId || "");
       const model = audit?.userType === "Photographer" ? this.photographerModel : audit?.userType === "Brand" ? this.brandModel : this.influencerModel;
@@ -712,11 +713,40 @@ export class CollaborationScoreService {
           const label = this.matchPlatform(entry?.platform);
           if (label && perAccount?.get(String(entry?.socialAccountId))?.ownership === "verified") verified.add(label);
         }
+        youtube = await this.currentYoutube(userId, profile.socialMedia);
       }
     } catch (err: any) {
       this.logger.warn(`Ownership labels skipped: ${err?.message || err}`);
     }
-    return platformSources(audit, new Date(), verified, await this.liveMetaConnections(String(audit?.userId || "")));
+    return platformSources(audit, new Date(), verified, await this.liveMetaConnections(String(audit?.userId || "")), youtube);
+  }
+
+  /**
+   * The YouTube channel on the profile now and the latest nightly check of it, so a
+   * score that read an older channel doesn't show that channel's count. Undefined on
+   * a lookup error (labels then follow the score, as before).
+   */
+  private async currentYoutube(userId: string, socialMedia: any[]): Promise<CurrentYoutube | undefined> {
+    try {
+      const entry = (socialMedia || []).find((e: any) => this.matchPlatform(e?.platform) === "YouTube");
+      if (!entry?.handle) return { profileHandle: null };
+      const obs: any = entry.socialAccountId
+        ? await this.connectionModel.db
+            .collection("social_account_observations")
+            .findOne(
+              { profileId: userId, socialAccountId: String(entry.socialAccountId), source: "youtube" },
+              { projection: { observedHandle: 1, observedFollowersCount: 1, capturedAt: 1 } },
+            )
+        : null;
+      return {
+        profileHandle: String(entry.handle),
+        observation: obs
+          ? { handle: String(obs.observedHandle ?? ""), followers: obs.observedFollowersCount ?? null, capturedAt: obs.capturedAt ?? null }
+          : null,
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   /**

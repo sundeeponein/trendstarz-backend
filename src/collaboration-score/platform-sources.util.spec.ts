@@ -1,4 +1,4 @@
-import { platformSources } from "./platform-sources.util";
+import { platformSources, youtubeHandleKey } from "./platform-sources.util";
 
 const now = new Date("2026-12-23T12:00:00Z");
 const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000);
@@ -84,5 +84,43 @@ describe("platformSources", () => {
         expect.objectContaining({ platform: "Instagram", source: "connected", followers: 10 }),
       ]);
     });
+  });
+});
+
+describe("platformSources — YouTube channel changed since the score", () => {
+  const now = new Date("2026-12-28T12:00:00Z");
+  const audit = {
+    platformsCollected: [
+      { platform: "YouTube", method: "API", handle: "DearChef", followers: 0, collectedAt: "2026-12-27T11:51:56Z" },
+    ],
+  };
+  const yt = (o: any) => platformSources(audit, now, new Set(), undefined, o)[0];
+
+  it("normalises handles and links", () => {
+    expect(youtubeHandleKey("https://www.youtube.com/@RebuildWithSundeep/")).toBe("rebuildwithsundeep");
+    expect(youtubeHandleKey("@RebuildWithSundeep")).toBe("rebuildwithsundeep");
+  });
+
+  it("keeps the score's count when it read the channel on the profile", () => {
+    expect(yt({ profileHandle: "@dearchef" })).toMatchObject({ followers: 0 });
+  });
+
+  it("uses the nightly check of the current channel instead", () => {
+    const capturedAt = new Date("2026-12-24T21:00:00Z");
+    expect(
+      yt({ profileHandle: "RebuildWithSundeep", observation: { handle: "rebuildwithsundeep", followers: 28, capturedAt } }),
+    ).toMatchObject({ source: "public", followers: 28, checkedAt: capturedAt });
+  });
+
+  it("shows no count when nothing read the current channel", () => {
+    expect(yt({ profileHandle: "RebuildWithSundeep", observation: { handle: "dearchef", followers: 0, capturedAt: now } })).toMatchObject({
+      source: "public",
+      followers: null,
+      checkedAt: null,
+    });
+  });
+
+  it("drops the label when the channel was removed from the profile", () => {
+    expect(platformSources(audit, now, new Set(), undefined, { profileHandle: null })).toEqual([]);
   });
 });
