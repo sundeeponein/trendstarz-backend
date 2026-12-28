@@ -115,6 +115,25 @@ export const NEW_WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
     body:
       "Hi {{1}}, the host did not accept your resubmitted post for \"{{2}}\".\n\nThe TrendStarz team will review it and update you. Details: {{3}}",
   },
+  {
+    name: "campaign_payout_sent",
+    category: "UTILITY",
+    params: ["creator name", "payout amount (₹, after fees)", "campaign title", "payout reference (UTR)", "dashboard link"],
+    trigger:
+      "When the creator's payout is marked paid — admin Mark paid, a RazorpayX payout confirmed, or the automatic payout. Once per invite; the admin's manual Payment message uses the same text and counts as the same send.",
+    // A payment receipt for money already earned — transactional, so Utility (not a price or offer).
+    body:
+      "Hi {{1}}, your payment of {{2}} for \"{{3}}\" has been sent to your UPI ID.\n\nReference: {{4}}\n\nThank you for collaborating with TrendStarz! Details: {{5}}",
+  },
+  {
+    name: "campaign_completed_host",
+    category: "UTILITY",
+    params: ["host name", "campaign title", "creator name", "campaigns page link"],
+    trigger:
+      "When a creator's part of a campaign is completed — post approved (by the host, automatically after 24 hours, or by TrendStarz), a location visit checked in, or a dispute released to the creator. Once per invite.",
+    body:
+      "Hi {{1}}, your campaign \"{{2}}\" with {{3}} is complete.\n\nLeave a review for the creator: {{4}}",
+  },
 ];
 
 /**
@@ -186,6 +205,34 @@ export function paymentReceivedHostParams(f: {
 /** campaign_start_posting params, in order. */
 export function startPostingParams(f: { creatorName: string; campaignTitle: string; inviteUrl: string }): string[] {
   return [f.creatorName, f.campaignTitle, f.inviteUrl];
+}
+
+/** campaign_payout_sent params, in order. */
+export function payoutSentParams(f: {
+  creatorName: string;
+  /** Already formatted, e.g. "₹980". */
+  amount: string;
+  campaignTitle: string;
+  payoutReference?: string;
+  inviteUrl: string;
+}): string[] {
+  return [
+    f.creatorName,
+    f.amount,
+    f.campaignTitle,
+    String(f.payoutReference || "").trim() || "Shown in your TrendStarz dashboard",
+    f.inviteUrl,
+  ];
+}
+
+/** campaign_completed_host params, in order. */
+export function campaignCompletedHostParams(f: {
+  hostName: string;
+  campaignTitle: string;
+  creatorName: string;
+  campaignsUrl: string;
+}): string[] {
+  return [f.hostName, f.campaignTitle, f.creatorName, f.campaignsUrl];
 }
 
 /** campaign_product_shipped params, in order. */

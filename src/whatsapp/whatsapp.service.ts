@@ -24,7 +24,9 @@ export type WhatsAppTemplateName =
   | "campaign_post_approved"
   | "campaign_changes_requested"
   | "campaign_submission_under_review"
-  | "campaign_invite_received";
+  | "campaign_invite_received"
+  | "campaign_payout_sent"
+  | "campaign_completed_host";
 
 @Injectable()
 export class WhatsAppService {

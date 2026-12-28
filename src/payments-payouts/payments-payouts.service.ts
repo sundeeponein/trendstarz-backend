@@ -89,6 +89,11 @@ import { normalizeUtr, utrMatchValues } from "../utils/utr.util";
 import { SingleInstance } from "../utils/single-instance";
 import { WhatsAppService } from "../whatsapp/whatsapp.service";
 import {
+  CampaignWhatsAppDeps,
+  sendCampaignCompletedHostWhatsApp,
+  sendPayoutSentWhatsApp,
+} from "../whatsapp/campaign-completion-whatsapp";
+import {
   creatorInviteLink,
   hostCampaignsLink,
   paymentReceivedHostParams,
@@ -488,6 +493,19 @@ export class PaymentsPayoutsService {
       via,
     );
     await this.markInvitePaidOut(tx, paidOutAt);
+    void sendPayoutSentWhatsApp(this.campaignWhatsAppDeps(), tx);
+  }
+
+  /** Models + sender for the end-of-campaign WhatsApp messages. */
+  private campaignWhatsAppDeps(): CampaignWhatsAppDeps {
+    return {
+      whatsAppService: this.whatsAppService,
+      inviteModel: this.inviteModel,
+      campaignModel: this.campaignModel,
+      brandModel: this.brandModel,
+      influencerModel: this.influencerModel,
+      photographerModel: this.photographerModel,
+    };
   }
 
   /** The invite side of a payout; pass the session to make it part of the payout's transaction. */
@@ -2722,6 +2740,7 @@ export class PaymentsPayoutsService {
       { userRole: "admin" },
       "manual",
     );
+    void sendPayoutSentWhatsApp(this.campaignWhatsAppDeps(), paidOut);
 
     // Fire-and-forget: notify influencer their payout has been sent
     if (
@@ -3376,6 +3395,9 @@ export class PaymentsPayoutsService {
       return resolved;
     });
 
+    if (outcome === "release_to_influencer" && tx.inviteId) {
+      void sendCampaignCompletedHostWhatsApp(this.campaignWhatsAppDeps(), tx.inviteId);
+    }
     const resolutionMessage =
       outcome === "release_to_influencer"
         ? "Dispute resolved. Payout released to influencer."

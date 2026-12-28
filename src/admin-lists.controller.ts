@@ -75,8 +75,10 @@ import {
   paymentReceivedHostParams,
   startPostingParams,
   productShippedParams,
+  payoutSentParams,
   whatsAppTemplateText,
 } from "./whatsapp/whatsapp-templates";
+import { payoutAmountText } from "./whatsapp/campaign-completion-whatsapp";
 import {
   WORKFLOW_TIMING_DEFAULTS,
   WORKFLOW_TIMING_KEYS,
@@ -1481,6 +1483,16 @@ export class AdminListsController {
 
     const inviteUrl = creatorInviteLink((invite as any).recipientRole, (invite as any)._id);
     const status = String((invite as any).status || "");
+    // The paid payout (not a cancellation compensation), for the admin's Payment message.
+    const paidPayout: any = await this.campaignTransactionModel
+      .findOne({
+        inviteId: (invite as any)._id,
+        payoutStatus: "paid",
+        "compensation.amount": { $not: { $gt: 0 } },
+      })
+      .sort({ paidOutAt: -1 })
+      .select("recipientPayout payoutUtr payoutTransferId")
+      .lean();
 
     return {
       inviteAcceptedMessage: ACCEPTED_OR_LATER_STATUSES.includes(status)
@@ -1533,6 +1545,19 @@ export class AdminListsController {
               courier: (invite as any).productFulfillment.courier || "-",
               trackingId: (invite as any).productFulfillment.trackingId || "-",
               trackingUrl: (invite as any).productFulfillment.trackingUrl,
+              inviteUrl,
+            }),
+          )
+        : null,
+      // Payout paid: same text as the automatic campaign_payout_sent.
+      payoutSentMessage: paidPayout
+        ? whatsAppTemplateText(
+            "campaign_payout_sent",
+            payoutSentParams({
+              creatorName: (recipient as any)?.name || (recipient as any)?.username || "there",
+              amount: payoutAmountText(paidPayout.recipientPayout),
+              campaignTitle: fields.campaignTitle,
+              payoutReference: paidPayout.payoutUtr || paidPayout.payoutTransferId || "",
               inviteUrl,
             }),
           )

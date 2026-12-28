@@ -14,8 +14,11 @@ export const INVITE_WHATSAPP_MESSAGE_TYPES = [
   "productShipped",
   "inviteOnly",
   "postingReminder",
-  // Payout released — admin's manual "Payment" message to the creator.
+  // Payout released — admin's manual "Payment" message to the creator, and the
+  // automatic campaign_payout_sent (same text, same slot).
   "payment",
+  // Automatic campaign_completed_host to the host (no manual button).
+  "completedHost",
 ] as const;
 
 export type InviteWhatsAppMessageType = (typeof INVITE_WHATSAPP_MESSAGE_TYPES)[number];
@@ -53,6 +56,7 @@ export const INVITE_WHATSAPP_SEND_LIMITS: Record<InviteWhatsAppMessageType, numb
   inviteOnly: 1,
   postingReminder: 5,
   payment: 1,
+  completedHost: 1,
 };
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -82,6 +86,23 @@ export async function recordManualInviteWhatsApp(
   type: InviteWhatsAppMessageType,
   at: Date = new Date(),
 ): Promise<boolean> {
+  return claimInviteWhatsApp(inviteModel, inviteId, type, "manual", at);
+}
+
+/**
+ * Takes one send of `type` before sending it: true only if the message is still
+ * under its limit (and, for the posting reminder, not sent today). One atomic
+ * update, so a redelivered webhook, a second admin or a parallel path can't send
+ * it twice. If an automatic send then doesn't go out, give it back with
+ * releaseInviteWhatsApp.
+ */
+export async function claimInviteWhatsApp(
+  inviteModel: { updateOne: (...args: any[]) => any },
+  inviteId: unknown,
+  type: InviteWhatsAppMessageType,
+  via: "auto" | "manual",
+  at: Date = new Date(),
+): Promise<boolean> {
   const id = String(inviteId || "").trim();
   if (!id || !isInviteWhatsAppMessageType(type)) return false;
   const countPath = `whatsappLog.${type}.count`;
@@ -99,9 +120,40 @@ export async function recordManualInviteWhatsApp(
   }
   const res: any = await inviteModel.updateOne(filter, {
     $inc: { [countPath]: 1 },
-    $set: { [lastPath]: at, [`whatsappLog.${type}.lastVia`]: "manual" },
+    $set: { [lastPath]: at, [`whatsappLog.${type}.lastVia`]: via },
   });
   return Number(res?.modifiedCount ?? res?.nModified ?? 0) > 0;
+}
+
+/**
+ * Gives back an automatic claim whose send didn't go out (no verified mobile,
+ * template not switched on, opted out, Meta error), so the admin's button stays
+ * open. Only undoes this exact claim (matched by its time); a first send just
+ * clears the entry. Best-effort.
+ */
+export async function releaseInviteWhatsApp(
+  inviteModel: { updateOne: (...args: any[]) => any },
+  inviteId: unknown,
+  type: InviteWhatsAppMessageType,
+  at: Date,
+): Promise<void> {
+  const id = String(inviteId || "").trim();
+  if (!id || !isInviteWhatsAppMessageType(type)) return;
+  const countPath = `whatsappLog.${type}.count`;
+  const lastPath = `whatsappLog.${type}.lastSentAt`;
+  try {
+    const cleared: any = await inviteModel.updateOne(
+      { _id: id, [countPath]: 1, [lastPath]: at },
+      { $unset: { [`whatsappLog.${type}`]: "" } },
+    );
+    if (Number(cleared?.modifiedCount ?? cleared?.nModified ?? 0) > 0) return;
+    await inviteModel.updateOne(
+      { _id: id, [countPath]: { $gt: 1 }, [lastPath]: at },
+      { $inc: { [countPath]: -1 } },
+    );
+  } catch {
+    // non-critical
+  }
 }
 
 /** Stamps one automatic send (never limited — it already went out). Best-effort: a failure here never blocks the send itself. */

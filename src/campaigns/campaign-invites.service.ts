@@ -63,6 +63,10 @@ import { PlansService } from "../plans/plans.service";
 import { PushService } from "../push/push.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { WhatsAppService } from "../whatsapp/whatsapp.service";
+import {
+  CampaignWhatsAppDeps,
+  sendCampaignCompletedHostWhatsApp,
+} from "../whatsapp/campaign-completion-whatsapp";
 import { creatorInviteLink, inviteReceivedParams, productShippedParams } from "../whatsapp/whatsapp-templates";
 import {
   ENABLE_CAMPAIGN_WHATSAPP,
@@ -386,6 +390,7 @@ export class CampaignInvitesService {
     invite.status = "completed";
     invite.completedAt = now;
     await invite.save();
+    void sendCampaignCompletedHostWhatsApp(this.campaignWhatsAppDeps(), invite._id);
 
     await this.recordContentReviewed(
       "approved",
@@ -411,6 +416,18 @@ export class CampaignInvitesService {
       await tx.save();
     }
     return true;
+  }
+
+  /** Models + sender for the end-of-campaign WhatsApp messages. */
+  private campaignWhatsAppDeps(): CampaignWhatsAppDeps {
+    return {
+      whatsAppService: this.whatsAppService,
+      inviteModel: this.inviteModel,
+      campaignModel: this.campaignModel,
+      brandModel: this.brandModel,
+      influencerModel: this.influencerModel,
+      photographerModel: this.photographerModel,
+    };
   }
 
   private normalizeRecipientRole(role: any): "influencer" | "photographer" {
@@ -3156,6 +3173,7 @@ export class CampaignInvitesService {
     invite.updatedAt = new Date();
     await invite.save();
     if (completing) {
+      void sendCampaignCompletedHostWhatsApp(this.campaignWhatsAppDeps(), invite._id);
       this.invalidateAttentionCache();
       const role = this.normalizeRecipientRole(invite.recipientRole);
       this.notifyInviteParty(
@@ -5478,6 +5496,7 @@ export class CampaignInvitesService {
       invite.status = "completed";
       invite.completedAt = new Date();
       await invite.save();
+      void sendCampaignCompletedHostWhatsApp(this.campaignWhatsAppDeps(), invite._id);
       this.invalidateAttentionCache();
 
       await this.recordContentReviewed(
@@ -7162,6 +7181,7 @@ export class CampaignInvitesService {
     invite.financialCaseOpen = result.settlement.length > 0;
     invite.updatedAt = now;
     await invite.save();
+    void sendCampaignCompletedHostWhatsApp(this.campaignWhatsAppDeps(), invite._id);
 
     let submission: any = await this.submissionModel.findOne({
       inviteId: invite._id,
