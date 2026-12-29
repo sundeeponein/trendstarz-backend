@@ -1,4 +1,5 @@
 import { META_GRAPH_VERSION, whatsAppApiVersion } from "./meta-graph.util";
+import { whatsAppProofParams } from "./whatsapp-cloud-api.util";
 import { socialTokenKeyReady } from "./social-token-crypto.util";
 import axios from "axios";
 import { promises as dns } from "dns";
@@ -85,7 +86,7 @@ async function whatsAppTemplatesCheck(): Promise<ConfigCheck> {
   try {
     const res: any = await withTimeout(
       axios.get(`https://graph.facebook.com/${whatsAppApiVersion()}/${waba}/message_templates`, {
-        params: { fields: "name,status", limit: 200 },
+        params: { fields: "name,status", limit: 200, ...whatsAppProofParams() },
         headers: { Authorization: `Bearer ${process.env.WHATSAPP_CLOUD_API_TOKEN}` },
         timeout: TIMEOUT_MS,
       }),
@@ -181,7 +182,7 @@ export async function runConfigChecks(connection?: Connection | null): Promise<C
       axios.get(
         `https://graph.facebook.com/${whatsAppApiVersion()}/${process.env.WHATSAPP_PHONE_NUMBER_ID}`,
         {
-          params: { fields: "display_phone_number" },
+          params: { fields: "display_phone_number", ...whatsAppProofParams() },
           headers: { Authorization: `Bearer ${process.env.WHATSAPP_CLOUD_API_TOKEN}` },
           timeout: TIMEOUT_MS,
         },

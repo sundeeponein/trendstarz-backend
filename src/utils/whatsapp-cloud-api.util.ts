@@ -1,4 +1,5 @@
 import axios from "axios";
+import { createHmac } from "crypto";
 import { whatsAppApiVersion } from "./meta-graph.util";
 
 export interface WhatsAppTemplateMessage {
@@ -8,6 +9,18 @@ export interface WhatsAppTemplateMessage {
   languageCode?: string;
   /** Values for the template's {{1}}, {{2}}, ... body placeholders, in order. */
   bodyParams?: string[];
+}
+
+/**
+ * Meta's appsecret_proof for a WhatsApp Cloud API call: HMAC-SHA256 of the
+ * access token, keyed with META_APP_SECRET (hex). The Trendstarzin app has
+ * "Require app secret" on, so calls without it are refused. Empty when the
+ * secret is unset, so local and test setups still work.
+ */
+export function whatsAppProofParams(token: string | undefined = process.env.WHATSAPP_CLOUD_API_TOKEN): { appsecret_proof?: string } {
+  const secret = process.env.META_APP_SECRET;
+  if (!secret || !token) return {};
+  return { appsecret_proof: createHmac("sha256", secret).update(token).digest("hex") };
 }
 
 const warnedMissingConfig = new Set<string>();
@@ -76,6 +89,7 @@ export async function sendWhatsAppTemplateMessage({
     `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`,
     payload,
     {
+      params: whatsAppProofParams(token),
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
